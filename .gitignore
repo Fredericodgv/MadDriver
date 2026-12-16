@@ -1,0 +1,18 @@
+# Dependencies & build artifacts (Electron / Node)
+node_modules/
+electron-app/node_modules/
+electron-app/dist/
+
+# Rust / Tauri build artifacts
+target/
+**/target/
+*.rs.bk
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+
+# Agent / local metadata
+.gemini/

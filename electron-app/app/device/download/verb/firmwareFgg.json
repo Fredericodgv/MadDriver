@@ -1,0 +1,844 @@
+[
+  {
+    "name": "键盘",
+    "children": [
+      {
+        "title": "MAD68 HE V2 旗舰版 ",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-v2-black.webp"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 HE V2 旗舰版 ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HEV2_%E6%97%97%E8%88%B0%E7%89%88_V103.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 PRO R ",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-pro-r-white.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 PRO R 天王轴 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68-pro/MAD68ProR_%E5%A4%A9%E7%8E%8B%E8%BD%B4_V101.bin"
+          },
+          {
+            "title": "MAD68 PRO R 磁玉轴 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68-pro/MAD68ProR_%E7%A3%81%E7%8E%89%E8%BD%B4_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 PRO  ",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-pro-white.png"
+          }
+        ],
+        "firmware": []
+      },
+      {
+        "title": "MAD68 R(LL)  ",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68r-white.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 R(LL) ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_LL_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "NANO68 Plus  ",
+        "type": "keyboard",
+        "deviceType": "NANO68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/nano68-violet.webp"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "NANO68 Plus ",
+            "version": "1.00 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/nano68/Nano68Plus_V100.bin"
+          }
+        ]
+      },
+      {
+        "title": "NANO68 (LL)  ",
+        "type": "keyboard",
+        "deviceType": "NANO68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/nano68-white.png"
+          }
+        ],
+        "firmware": []
+      },
+      {
+        "title": "FIRE68 Ultra Limited ",
+        "type": "keyboard",
+        "deviceType": "FIRE68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/fire68-ultra-rose.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "FIRE68 Ultra Limited ",
+            "version": "1.02 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68UltraLimited_V102.bin"
+          }
+        ]
+      },
+      {
+        "title": "NANO68 Pro",
+        "type": "keyboard",
+        "deviceType": "NANO68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/nano68-white.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Nano68 Pro 磁玉电竞Pro ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/nano68/Nano68Pro_%E7%A3%81%E7%8E%89%E7%94%B5%E7%AB%9EPro_V108.bin"
+          },
+          {
+            "title": "Nano68 Pro 天王轴 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/nano68/Nano68Pro_%E5%A4%A9%E7%8E%8B%E8%BD%B4_V108.bin"
+          },
+          {
+            "title": "Nano68 Pro 磁皇轴 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/nano68/Nano68Pro_%E7%A3%81%E7%9A%87%E8%BD%B4_V108.bin"
+          }
+        ]
+      },
+      {
+        "title": "NANO68",
+        "type": "keyboard",
+        "deviceType": "NANO68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/nano68-white.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Nano68 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/nano68/Nano68_V108.bin"
+          }
+        ]
+      },
+      {
+        "title": "FIRE68 Ultra",
+        "type": "keyboard",
+        "deviceType": "FIRE68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/fire68-ultra-white.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Fire68 Ultra ",
+            "version": "1.13 ",
+            "desc": "1. 优化0.01 精度",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Ultra_V113.bin"
+          },
+          {
+            "title": "Fire68 Ultra ",
+            "version": "1.12 ",
+            "desc": "1. 优化按键连击问题；2. RS一起按到底不同时触发；3. 优化校准",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Ultra_V112.bin"
+          },
+          {
+            "title": "Fire68 Ultra ",
+            "version": "1.11 ",
+            "desc": "1. 解决串键问题；2. 优化校准算法；3. 优化RT精度0.02和稳定性",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Ultra_V111.bin"
+          },
+          {
+            "title": "Fire68 Ultra ",
+            "version": "1.08 ",
+            "desc": "1. 新增RS / SOCD / OKS三种高级键的功能；2. 修复DKS高级键设置的bug",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Ultra_V108.bin"
+          },
+          {
+            "title": "Fire68 Ultra ",
+            "version": "1.06 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Ultra_V106.bin"
+          }
+        ]
+      },
+      {
+        "title": "FIRE68 Pro",
+        "type": "keyboard",
+        "deviceType": "FIRE68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/fire68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Fire68 Pro 下灯位 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01精度",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/FIRE68PRO_LL_V109.bin"
+          },
+          {
+            "title": "Fire68 Pro 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01精度",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V109.bin"
+          },
+          {
+            "title": "Fire68 Pro 高性能固件 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V108.bin"
+          },
+          {
+            "title": "Fire68 Pro ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V105.bin"
+          },
+          {
+            "title": "Fire68 Pro ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V104.bin"
+          },
+          {
+            "title": "Fire68 Pro ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V103.bin"
+          },
+          {
+            "title": "Fire68 Pro ",
+            "version": "1.00 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68Pro_%E4%B8%8A%E7%81%AF%E4%BD%8D_V100.bin"
+          }
+        ]
+      },
+      {
+        "title": "FIRE68",
+        "type": "keyboard",
+        "deviceType": "FIRE68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/fire68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Fire68 万磁轴下灯位 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/FIRE68%E4%B8%87%E7%A3%81%E8%BD%B4_LL_V109.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V109.bin"
+          },
+          {
+            "title": "Fire68 万磁轴 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E4%B8%87%E7%A3%81_%E4%B8%8A%E7%81%AF%E4%BD%8D_V109.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 高性能固件 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V108.bin"
+          },
+          {
+            "title": "Fire68 万磁轴 高性能固件 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E4%B8%87%E7%A3%81_%E4%B8%8A%E7%81%AF%E4%BD%8D_V108.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V105.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V104.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V103.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 ",
+            "version": "1.02 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V102.bin"
+          },
+          {
+            "title": "Fire68 瓷白轴 ",
+            "version": "1.00 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68_V100.bin"
+          },
+          {
+            "title": "Fire68 万磁轴 ",
+            "version": "1.06 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E4%B8%87%E7%A3%81_%E4%B8%8A%E7%81%AF%E4%BD%8D_V106.bin"
+          }
+        ]
+      },
+      {
+        "title": "FIRE68 无光版",
+        "type": "keyboard",
+        "deviceType": "FIRE68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/fire68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "Fire68 无光版 高性能固件 ",
+            "version": "1.09 ",
+            "desc": "1、RT 0.01精度",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V109.bin"
+          },
+          {
+            "title": "Fire68 无光版 高性能固件 ",
+            "version": "1.08 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V108.bin"
+          },
+          {
+            "title": "Fire68 无光版 ",
+            "version": "1.07 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V107.bin"
+          },
+          {
+            "title": "Fire68 无光版 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V105.bin"
+          },
+          {
+            "title": "Fire68 无光版 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V104.bin"
+          },
+          {
+            "title": "Fire68 无光版 ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V103.bin"
+          },
+          {
+            "title": "Fire68 无光版 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/fire68/Fire68%E6%97%A0%E5%85%89%E7%89%88_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 R",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68r.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "M68 R ",
+            "version": "1.05 ",
+            "desc": "1.RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_V105.bin"
+          },
+          {
+            "title": "M68 R ",
+            "version": "1.04 ",
+            "desc": "1.优化校准",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_V104.bin"
+          },
+          {
+            "title": "M68 R ",
+            "version": "1.03 ",
+            "desc": "1.优化底部RT",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_V103.bin"
+          },
+          {
+            "title": "M68 R ",
+            "version": "1.02 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_V102.bin"
+          },
+          {
+            "title": "M68 R ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68R_V0101_CS119BF9C0_20240921.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 HE 限定版",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 HE 限定版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V105.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 万磁轴 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V105.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V104.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 万磁轴 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V104.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 禾金磁珀PRO ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V103.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 禾金磁珀PRO ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V101.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 万磁轴 ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V103.bin"
+          },
+          {
+            "title": "MAD68 HE 限定版 万磁轴 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 HE 旗舰版",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 HE 旗舰版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E6%97%97%E8%88%B0%E7%89%88_V105.bin"
+          },
+          {
+            "title": "MAD68 HE 旗舰版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E6%97%97%E8%88%B0%E7%89%88_V104.bin"
+          },
+          {
+            "title": "MAD68 HE 旗舰版 禾金磁珀PRO",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E6%97%97%E8%88%B0%E7%89%88_V103.bin"
+          },
+          {
+            "title": "MAD68 HE 旗舰版 禾金磁珀PRO",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_%E6%97%97%E8%88%B0%E7%89%88_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 HE RGB",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 HE RGB 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "1、RT 0.01",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_RGB_V105.bin"
+          },
+          {
+            "title": "MAD68 HE RGB 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_RGB_V104.bin"
+          },
+          {
+            "title": "MAD68 HE RGB ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_RGB_V103.bin"
+          },
+          {
+            "title": "MAD68 HE RGB ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_RGB_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD68 HE 标准版",
+        "type": "keyboard",
+        "deviceType": "MAD68",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad68-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD68 HE 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_V105.bin"
+          },
+          {
+            "title": "MAD68 HE 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_V104.bin"
+          },
+          {
+            "title": "MAD68 HE ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_V103.bin"
+          },
+          {
+            "title": "MAD68 HE ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad68/MAD68HE_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD60 HE V2 旗舰版 ",
+        "type": "keyboard",
+        "deviceType": "MAD60",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad60-black-through.webp"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD60 HE V2 旗舰版 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HEV2_%E6%97%97%E8%88%B0%E7%89%88_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD60 HE 限定版",
+        "type": "keyboard",
+        "deviceType": "MAD60",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad60-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD60 HE 限定版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V105.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 万磁轴 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V105.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V104.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 万磁轴 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V104.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 禾金磁珀PRO ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V103.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 禾金磁珀PRO ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E7%A6%BE%E9%87%91%E7%A3%81%E7%8F%80PRO_V101.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 万磁轴 ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V103.bin"
+          },
+          {
+            "title": "MAD60 HE 限定版 万磁轴 ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E9%99%90%E5%AE%9A%E7%89%88_%E4%B8%87%E7%A3%81%E8%BD%B4_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD60 HE 旗舰版",
+        "type": "keyboard",
+        "deviceType": "MAD60",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad60-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD60 HE 旗舰版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E6%97%97%E8%88%B0%E7%89%88_V105.bin"
+          },
+          {
+            "title": "MAD60 HE 旗舰版 禾金磁珀PRO 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E6%97%97%E8%88%B0%E7%89%88_V104.bin"
+          },
+          {
+            "title": "MAD60 HE 旗舰版 禾金磁珀PRO ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E6%97%97%E8%88%B0%E7%89%88_V103.bin"
+          },
+          {
+            "title": "MAD60 HE 旗舰版 禾金磁珀PRO ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_%E6%97%97%E8%88%B0%E7%89%88_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD60 HE RGB",
+        "type": "keyboard",
+        "deviceType": "MAD60",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad60-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD60 HE RGB 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_RGB_V105.bin"
+          },
+          {
+            "title": "MAD60 HE RGB 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_RGB_V104.bin"
+          },
+          {
+            "title": "MAD60 HE RGB ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_RGB_V103.bin"
+          },
+          {
+            "title": "MAD60 HE RGB ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_RGB_V101.bin"
+          }
+        ]
+      },
+      {
+        "title": "MAD60 HE 标准版",
+        "type": "keyboard",
+        "deviceType": "MAD60",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad60-black.png"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MAD60 HE 高性能固件 ",
+            "version": "1.05 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_V105.bin"
+          },
+          {
+            "title": "MAD60 HE 高性能固件 ",
+            "version": "1.04 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_V104.bin"
+          },
+          {
+            "title": "MAD60 HE ",
+            "version": "1.03 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_V103.bin"
+          },
+          {
+            "title": "MAD60 HE ",
+            "version": "1.01 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/keyboard/mad60/MAD60HE_V101.bin"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "鼠标",
+    "children": [
+      {
+        "title": "MAD G ",
+        "type": "mouse",
+        "deviceType": "MADG",
+        "images": [
+          {
+            "color": "#000",
+            "src": "https://cdn.vgn.cn/device/download/verb/device-cover/mad-g-black.webp"
+          }
+        ],
+        "firmware": [
+          {
+            "title": "MADG ",
+            "version": "1.13 ",
+            "desc": "",
+            "download": "https://cdn.vgn.cn/device/download/mouse/mad-g/MAD%20G%20%E5%9B%BA%E4%BB%B6.zip"
+          }
+        ]
+      }
+    ]
+  }
+]
