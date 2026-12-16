@@ -6,6 +6,7 @@ electron-app/dist/
 # Rust / Tauri build artifacts
 target/
 **/target/
+rust-app/dist/
 *.rs.bk
 
 # OS & editor files

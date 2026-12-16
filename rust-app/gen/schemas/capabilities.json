@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capabilities for MAD68 Driver","local":true,"windows":["main"],"permissions":["core:default","notification:default","dialog:default","opener:default","autostart:default","global-shortcut:default"]}}
