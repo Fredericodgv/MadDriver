@@ -110,6 +110,7 @@ impl Default for KeyPerf {
 #[derive(Debug, Clone)]
 pub struct KeyboardSnapshot {
     pub product_name: String,
+    #[allow(dead_code)]
     pub product_id: u16,
     pub firmware_version: String,
     pub light: LightInfo,

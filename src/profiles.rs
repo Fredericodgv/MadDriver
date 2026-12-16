@@ -17,6 +17,7 @@ pub struct MadProfileData {
 #[derive(Debug, Clone)]
 pub struct ProfileItem {
     pub name: String,
+    #[allow(dead_code)]
     pub filename: String,
     pub path: PathBuf,
 }

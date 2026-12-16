@@ -147,6 +147,7 @@ pub struct Mad68App {
     should_quit: Arc<AtomicBool>,
     start_hidden_pending: bool,
     autostart_enabled: bool,
+    last_reconnect_try: std::time::Instant,
 }
 
 impl Mad68App {
@@ -195,6 +196,7 @@ impl Mad68App {
             should_quit,
             start_hidden_pending: start_hidden,
             autostart_enabled: tray::is_autostart_enabled(),
+            last_reconnect_try: std::time::Instant::now(),
         };
 
         app.trigger_refresh_keyboard();
@@ -255,16 +257,14 @@ impl Mad68App {
             match Mad68Device::connect().and_then(|dev| dev.apply_profile(&data)) {
                 Ok(()) => {
                     let ms = start.elapsed().as_millis();
-                    let _ = tx.send(WorkerMsg::StatusUpdate(
-                        format!("Perfil '{profile_name}' aplicado no MAD68 ({ms} ms)"),
-                        false,
-                    ));
+                    let msg = format!("Perfil '{profile_name}' aplicado ({ms} ms)");
+                    show_windows_toast("MAD68 Driver", &msg);
+                    let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
                 }
                 Err(e) => {
-                    let _ = tx.send(WorkerMsg::StatusUpdate(
-                        format!("Falha ao aplicar '{profile_name}': {e}"),
-                        true,
-                    ));
+                    let msg = format!("Falha ao aplicar '{profile_name}': {e}");
+                    show_windows_toast("MAD68 Driver", &msg);
+                    let _ = tx.send(WorkerMsg::StatusUpdate(msg, true));
                 }
             }
         });
@@ -867,6 +867,15 @@ impl eframe::App for Mad68App {
 
         self.poll_system_events(ctx);
 
+        // Auto-reconnect silently every 5s if keyboard was unplugged or booted late
+        if !self.connected
+            && !self.busy
+            && self.last_reconnect_try.elapsed() >= std::time::Duration::from_secs(5)
+        {
+            self.last_reconnect_try = std::time::Instant::now();
+            self.trigger_refresh_keyboard();
+        }
+
         // Top Header Bar
         egui::TopBottomPanel::top("top_bar")
             .frame(
@@ -960,6 +969,23 @@ fn apply_dark_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(45, 55, 72);
     visuals.widgets.active.bg_fill = Color32::from_rgb(37, 99, 235);
     ctx.set_visuals(visuals);
+}
+
+fn show_windows_toast(title: &str, body: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = tauri_winrt_notification::Toast::new(
+            tauri_winrt_notification::Toast::POWERSHELL_APP_ID,
+        )
+        .title(title)
+        .text1(body)
+        .duration(tauri_winrt_notification::Duration::Short)
+        .show();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body);
+    }
 }
 
 fn open_folder_in_explorer(path: &std::path::Path) {
