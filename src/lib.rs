@@ -30,11 +30,6 @@ struct ProfileChangedPayload {
 // --- Tauri IPC Commands (WebHID Shim -> Rust hidapi) ---
 
 #[tauri::command]
-fn js_debug_log(msg: String) {
-    hid_manager::debug_log(&format!("[JS] {msg}"));
-}
-
-#[tauri::command]
 fn hid_get_devices(
     state: State<'_, AppState>,
     filters: Option<Vec<HidDeviceFilter>>,
@@ -139,10 +134,23 @@ fn get_profile_data(state: State<'_, AppState>, profile_name: String) -> Result<
 
 #[tauri::command]
 fn sync_profiles_order(app: AppHandle, state: State<'_, AppState>, ordered_names: Vec<String>) {
-    if state.profiles.set_custom_order(ordered_names) {
+    if state.profiles.set_custom_order(ordered_names, false) {
         shortcuts::register_shortcuts(&app);
         tray::update_tray_menu(&app);
     }
+}
+
+#[tauri::command]
+fn save_profiles_order(app: AppHandle, state: State<'_, AppState>, ordered_names: Vec<String>) {
+    if state.profiles.set_custom_order(ordered_names, true) {
+        shortcuts::register_shortcuts(&app);
+        tray::update_tray_menu(&app);
+    }
+}
+
+#[tauri::command]
+fn get_saved_profiles_order(state: State<'_, AppState>) -> Vec<String> {
+    state.profiles.get_saved_order()
 }
 
 #[tauri::command]
@@ -319,7 +327,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            js_debug_log,
             hid_get_devices,
             hid_request_device,
             hid_open,
@@ -334,19 +341,22 @@ pub fn run() {
             switch_profile,
             get_profile_data,
             sync_profiles_order,
+            save_profiles_order,
+            get_saved_profiles_order,
             report_active_profile,
             import_profile_file,
         ])
         .setup(move |app| {
             let handle = app.handle();
-            let profiles_dir = resolve_profiles_dir(handle);
-            let cache_dir = handle
+            let app_data = handle
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("hid-cache");
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let profiles_dir = resolve_profiles_dir(handle);
+            let cache_dir = app_data.join("hid-cache");
+            let order_file = app_data.join("profiles-order.json");
 
-            let profile_manager = ProfileManager::new(profiles_dir, cache_dir);
+            let profile_manager = ProfileManager::new(profiles_dir, cache_dir, order_file);
             if let Some(first) = profile_manager.get_profiles().first() {
                 profile_manager.set_current_profile(first.name.clone());
             }

@@ -24,25 +24,38 @@ struct StoredProfile {
 pub struct ProfileManager {
     profiles_dir: PathBuf,
     cache_dir: PathBuf,
+    order_file: PathBuf,
     profiles: Mutex<HashMap<String, StoredProfile>>,
     custom_order: Mutex<Vec<String>>,
     current_profile: Mutex<Option<String>>,
 }
 
 impl ProfileManager {
-    pub fn new(profiles_dir: PathBuf, cache_dir: PathBuf) -> Self {
+    pub fn new(profiles_dir: PathBuf, cache_dir: PathBuf, order_file: PathBuf) -> Self {
         let _ = fs::create_dir_all(&profiles_dir);
         let _ = fs::create_dir_all(&cache_dir);
+        if let Some(parent) = order_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
+        let initial_order = fs::read_to_string(&order_file)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                vec![
+                    "typing".to_string(),
+                    "valorant".to_string(),
+                    "gaming".to_string(),
+                ]
+            });
 
         let manager = Self {
             profiles_dir,
             cache_dir,
+            order_file,
             profiles: Mutex::new(HashMap::new()),
-            custom_order: Mutex::new(vec![
-                "typing".to_string(),
-                "valorant".to_string(),
-                "gaming".to_string(),
-            ]),
+            custom_order: Mutex::new(initial_order),
             current_profile: Mutex::new(None),
         };
         manager.load_profiles();
@@ -89,20 +102,33 @@ impl ProfileManager {
         }
     }
 
-    /// Sets custom profile order synced from the Vue driver sidebar. Returns true if changed.
-    pub fn set_custom_order(&self, names: Vec<String>) -> bool {
+    /// Sets custom profile order and optionally persists it to disk. Returns true if changed.
+    pub fn set_custom_order(&self, names: Vec<String>, persist: bool) -> bool {
         if names.is_empty() {
             return false;
         }
         let lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
         if let Ok(mut guard) = self.custom_order.lock() {
-            if *guard == lower {
+            if *guard == lower && !persist {
                 return false;
             }
-            *guard = lower;
-            return true;
+            let changed = *guard != lower;
+            *guard = lower.clone();
+            if persist {
+                if let Ok(json) = serde_json::to_string_pretty(&lower) {
+                    let _ = fs::write(&self.order_file, json);
+                }
+            }
+            return changed || persist;
         }
         false
+    }
+
+    pub fn get_saved_order(&self) -> Vec<String> {
+        self.custom_order
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn get_profiles(&self) -> Vec<ProfileEntry> {

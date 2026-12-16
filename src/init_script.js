@@ -2,7 +2,8 @@
  * MAD68 Driver - Tauri v2 Initialization Script
  * 1. Shims `navigator.hid` -> Rust `hidapi` (no permission popups, works Windows + Linux)
  * 2. Intercepts CDN firmware requests -> local bundled offline assets
- * 3. Bridges Vue profile sidebar <-> Rust tray/shortcuts + auto-records HID profile cache
+ * 3. Bridges Vue profile sidebar <-> Rust tray/shortcuts, auto-records HID cache,
+ *    and adds drag-and-drop + up/down profile reordering persisted in Rust.
  */
 (function () {
   'use strict';
@@ -10,20 +11,8 @@
   if (window.__mad68TauriInit) return;
   window.__mad68TauriInit = true;
 
-  const LOG = (...a) => {
-    console.log('[MAD68 Rust]', ...a);
-    invoke('js_debug_log', { msg: a.map(String).join(' ') }).catch(() => {});
-  };
-  const WARN = (...a) => {
-    console.warn('[MAD68 Rust]', ...a);
-    invoke('js_debug_log', { msg: 'WARN: ' + a.map(String).join(' ') }).catch(() => {});
-  };
-  window.addEventListener('error', (e) => {
-    invoke('js_debug_log', { msg: 'UNCAUGHT: ' + (e.message || e) }).catch(() => {});
-  });
-  window.addEventListener('unhandledrejection', (e) => {
-    invoke('js_debug_log', { msg: 'UNHANDLED_REJ: ' + (e.reason && e.reason.stack ? e.reason.stack : String(e.reason)) }).catch(() => {});
-  });
+  const LOG = (...a) => console.log('[MAD68 Rust]', ...a);
+  const WARN = (...a) => console.warn('[MAD68 Rust]', ...a);
 
   function getTauri() {
     return window.__TAURI__;
@@ -66,7 +55,7 @@
   }
 
   // =========================================================================
-  // 1. WebHID Shim (navigator.hid -> Rust hidapi)
+  // 1. WebHID Shim (navigator.hid -> Rust hidapi via Tauri Channel)
   // =========================================================================
   const deviceCache = new Map();
   let recordingStopTimer = null;
@@ -78,7 +67,7 @@
         recordingStopTimer = null;
         invoke('hid_stop_recording')
           .then((count) => {
-            if (count > 0) LOG(`Cache HID gravado com sucesso (${count} pacotes)!`);
+            if (count > 0) LOG(`Cache HID gravado (${count} pacotes).`);
           })
           .catch(() => {});
       }, 1500);
@@ -93,7 +82,7 @@
       recordingStopTimer = null;
       invoke('hid_stop_recording')
         .then((count) => {
-          if (count > 0) LOG(`Cache HID gravado para "${profileName}" (${count} pacotes)!`);
+          if (count > 0) LOG(`Cache HID gravado para "${profileName}" (${count} pacotes).`);
         })
         .catch(() => {});
     }, 3000);
@@ -101,6 +90,8 @@
 
   class RustHidDevice {
     constructor(dto) {
+      // Prevent Vue 3 reactive() from wrapping this native-like host object in a Proxy
+      Object.defineProperty(this, '__v_skip', { value: true, enumerable: false });
       this._deviceId = dto.deviceId;
       this.vendorId = dto.vendorId;
       this.productId = dto.productId;
@@ -119,6 +110,10 @@
       ];
       this._listeners = new Map();
       this.oninputreport = null;
+    }
+
+    get [Symbol.toStringTag]() {
+      return 'HIDDevice';
     }
 
     addEventListener(type, cb) {
@@ -231,18 +226,12 @@
     },
     async getDevices() {
       const dtos = await invoke('hid_get_devices', { filters: null });
-      // Filter to relevant vendor-defined or MAD/FGG devices to avoid cluttering with mouse/standard KB
-      const filtered = dtos.filter(
-        (d) => d.vendorId === 0x373b || d.usagePage >= 0xff00
-      );
-      LOG('getDevices ->', filtered.map(d => `${d.vendorId.toString(16)}:${d.productId.toString(16)} up=${d.usagePage.toString(16)} u=${d.usage.toString(16)}`).join(', '));
+      const filtered = dtos.filter((d) => d.vendorId === 0x373b || d.usagePage >= 0xff00);
       return filtered.map(wrapDeviceDto);
     },
     async requestDevice(options) {
-      const filters = (options && Array.isArray(options.filters)) ? options.filters : [];
-      LOG('requestDevice filters=', JSON.stringify(filters));
+      const filters = options && Array.isArray(options.filters) ? options.filters : [];
       const dtos = await invoke('hid_request_device', { filters });
-      LOG('requestDevice ->', dtos.map(d => `${d.vendorId.toString(16)}:${d.productId.toString(16)} up=${d.usagePage.toString(16)} u=${d.usage.toString(16)}`).join(', '));
       return dtos.map(wrapDeviceDto);
     },
   };
@@ -253,12 +242,9 @@
       configurable: true,
       writable: false,
     });
-    LOG('WebHID shim (Rust hidapi) ativado.');
   } catch (e) {
     WARN('Não foi possível sobrescrever navigator.hid:', e);
   }
-
-  // HID input reports are delivered directly per-device via Tauri Channel in open().
 
   // =========================================================================
   // 2. Offline Firmware / CDN Interceptor (fetch + XMLHttpRequest)
@@ -281,15 +267,12 @@
 
   const origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init) {
-    const urlStr = typeof input === 'string' ? input : (input && input.url);
+    const urlStr = typeof input === 'string' ? input : input && input.url;
     const localUrl = urlStr ? rewriteOfflineUrl(urlStr) : null;
     if (localUrl) {
       try {
         const res = await origFetch(localUrl, init);
-        if (res.ok) {
-          LOG('Servindo offline:', urlStr, '->', localUrl);
-          return res;
-        }
+        if (res.ok) return res;
       } catch (_) {}
     }
     return origFetch(input, init);
@@ -302,7 +285,7 @@
   };
 
   // =========================================================================
-  // 3. Profile Bridge (Vue Sidebar <-> Rust Tray & Shortcuts + HID Recording)
+  // 3. Profile Bridge + Reordering UI (Drag & Drop + Up/Down persisted in Rust)
   // =========================================================================
   window.mad68 = {
     getProfiles: () => invoke('get_profiles'),
@@ -311,30 +294,104 @@
     getProfileData: (profileName) => invoke('get_profile_data', { profileName }),
     importProfileFile: () => invoke('import_profile_file'),
     syncProfilesOrder: (orderedNames) => invoke('sync_profiles_order', { orderedNames }),
+    saveProfilesOrder: (orderedNames) => invoke('save_profiles_order', { orderedNames }),
+    getSavedProfilesOrder: () => invoke('get_saved_profiles_order'),
     reportActiveProfile: (profileName) => invoke('report_active_profile', { profileName }),
   };
 
   let lastActiveProfileName = '';
-  let lastOrderKey = '';
+  let savedOrder = [];
+  let draggedProfileName = null;
+
+  function injectReorderStyles() {
+    if (document.getElementById('mad68-reorder-style')) return;
+    const style = document.createElement('style');
+    style.id = 'mad68-reorder-style';
+    style.textContent = `
+      .mad68-flex-col {
+        display: flex !important;
+        flex-direction: column !important;
+      }
+      .config-item {
+        position: relative;
+        transition: border-color 0.12s ease, opacity 0.12s ease;
+      }
+      .config-item.mad68-dragging {
+        opacity: 0.45;
+      }
+      .config-item.mad68-drag-over {
+        box-shadow: inset 0 2px 0 0 #3b82f6;
+      }
+      .mad68-reorder-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: auto;
+        margin-right: 4px;
+        opacity: 0;
+        transition: opacity 0.15s ease;
+      }
+      .config-item:hover .mad68-reorder-controls {
+        opacity: 1;
+      }
+      .mad68-shortcut-badge {
+        font-size: 10px;
+        font-weight: 600;
+        opacity: 0.55;
+        margin-right: 4px;
+        user-select: none;
+        pointer-events: none;
+      }
+      .mad68-move-btn {
+        background: rgba(128, 128, 128, 0.18);
+        border: none;
+        color: inherit;
+        border-radius: 4px;
+        width: 18px;
+        height: 18px;
+        font-size: 9px;
+        line-height: 18px;
+        text-align: center;
+        cursor: pointer;
+        padding: 0;
+      }
+      .mad68-move-btn:hover {
+        background: rgba(59, 130, 246, 0.35);
+      }
+      .mad68-move-btn:disabled {
+        opacity: 0.25;
+        cursor: default;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function extractProfileName(item) {
+    const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT, null, false);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement && node.parentElement.closest('.mad68-reorder-controls, .mad68-shortcut-badge')) {
+        continue;
+      }
+      const trimmed = node.textContent.trim();
+      if (trimmed && trimmed.length < 100) {
+        return trimmed;
+      }
+    }
+    return '';
+  }
 
   function findProfileItems() {
     const items = document.querySelectorAll('.config-item');
     const profiles = [];
     items.forEach((item) => {
-      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT, null, false);
-      let node;
-      let name = '';
-      while ((node = walker.nextNode())) {
-        const trimmed = node.textContent.trim();
-        if (trimmed && trimmed.length < 100) {
-          name = trimmed;
-          break;
-        }
-      }
+      const name = extractProfileName(item);
       const isActive =
         item.classList.contains('active') ||
         item.closest('.active') !== null ||
-        item.querySelector('.active') !== null;
+        item.querySelector('.active') !== null ||
+        item.classList.contains('bg-light-fill3') ||
+        item.classList.contains('dark:bg-dark-fill3');
       if (name) {
         profiles.push({ element: item, name, isActive });
       }
@@ -342,18 +399,162 @@
     return profiles;
   }
 
-  function syncStateToRust() {
+  function computeOrderedProfiles(profiles) {
+    if (!savedOrder || savedOrder.length === 0) return profiles;
+    const orderMap = new Map(savedOrder.map((n, i) => [n.toLowerCase(), i]));
+    return [...profiles].sort((a, b) => {
+      const ia = orderMap.has(a.name.toLowerCase()) ? orderMap.get(a.name.toLowerCase()) : 9999;
+      const ib = orderMap.has(b.name.toLowerCase()) ? orderMap.get(b.name.toLowerCase()) : 9999;
+      return ia - ib;
+    });
+  }
+
+  function commitNewOrder(orderedNames) {
+    savedOrder = orderedNames.map((n) => n.toLowerCase());
+    applyOrderAndControls();
+    invoke('save_profiles_order', { orderedNames }).catch(() => {});
+  }
+
+  function moveProfileByDelta(profileName, delta) {
+    const ordered = computeOrderedProfiles(findProfileItems());
+    const names = ordered.map((p) => p.name);
+    const idx = names.findIndex((n) => n.toLowerCase() === profileName.toLowerCase());
+    if (idx === -1) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= names.length) return;
+    const [moved] = names.splice(idx, 1);
+    names.splice(targetIdx, 0, moved);
+    commitNewOrder(names);
+  }
+
+  function moveProfileToTarget(sourceName, targetName) {
+    if (!sourceName || !targetName || sourceName.toLowerCase() === targetName.toLowerCase()) return;
+    const ordered = computeOrderedProfiles(findProfileItems());
+    const names = ordered.map((p) => p.name);
+    const fromIdx = names.findIndex((n) => n.toLowerCase() === sourceName.toLowerCase());
+    const toIdx = names.findIndex((n) => n.toLowerCase() === targetName.toLowerCase());
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = names.splice(fromIdx, 1);
+    names.splice(toIdx, 0, moved);
+    commitNewOrder(names);
+  }
+
+  function attachItemControls(item, name, index, total) {
+    // Enable drag & drop once per element
+    if (!item.dataset.mad68DragBound) {
+      item.dataset.mad68DragBound = '1';
+      item.setAttribute('draggable', 'true');
+
+      item.addEventListener('dragstart', (e) => {
+        draggedProfileName = extractProfileName(item);
+        item.classList.add('mad68-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', draggedProfileName);
+        }
+      });
+
+      item.addEventListener('dragend', () => {
+        draggedProfileName = null;
+        item.classList.remove('mad68-dragging');
+        document.querySelectorAll('.config-item.mad68-drag-over').forEach((el) => {
+          el.classList.remove('mad68-drag-over');
+        });
+      });
+
+      item.addEventListener('dragover', (e) => {
+        if (!draggedProfileName) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        item.classList.add('mad68-drag-over');
+      });
+
+      item.addEventListener('dragleave', () => {
+        item.classList.remove('mad68-drag-over');
+      });
+
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        item.classList.remove('mad68-drag-over');
+        const targetName = extractProfileName(item);
+        if (draggedProfileName && targetName) {
+          moveProfileToTarget(draggedProfileName, targetName);
+        }
+      });
+    }
+
+    // Inject/update shortcut badge + Up/Down buttons
+    let controls = item.querySelector(':scope > .mad68-reorder-controls');
+    if (!controls) {
+      controls = document.createElement('span');
+      controls.className = 'mad68-reorder-controls';
+
+      const badge = document.createElement('span');
+      badge.className = 'mad68-shortcut-badge';
+      controls.appendChild(badge);
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'mad68-move-btn mad68-up';
+      upBtn.title = 'Mover perfil para cima';
+      upBtn.textContent = '▲';
+      upBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        moveProfileByDelta(extractProfileName(item), -1);
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'mad68-move-btn mad68-down';
+      downBtn.title = 'Mover perfil para baixo';
+      downBtn.textContent = '▼';
+      downBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        moveProfileByDelta(extractProfileName(item), 1);
+      });
+
+      controls.appendChild(upBtn);
+      controls.appendChild(downBtn);
+
+      // Insert before the right-side "..." menu button if present
+      if (item.children.length >= 2) {
+        item.insertBefore(controls, item.lastElementChild);
+      } else {
+        item.appendChild(controls);
+      }
+    }
+
+    const badge = controls.querySelector('.mad68-shortcut-badge');
+    if (badge) {
+      badge.textContent = index < 9 ? `#${index + 1}` : '';
+    }
+    const upBtn = controls.querySelector('.mad68-up');
+    const downBtn = controls.querySelector('.mad68-down');
+    if (upBtn) upBtn.disabled = index === 0;
+    if (downBtn) downBtn.disabled = index === total - 1;
+  }
+
+  function applyOrderAndControls() {
     const profiles = findProfileItems();
     if (profiles.length === 0) return;
 
-    const namesOrder = profiles.map((p) => p.name);
-    const key = namesOrder.join(',');
-    if (key !== lastOrderKey) {
-      lastOrderKey = key;
-      invoke('sync_profiles_order', { orderedNames: namesOrder }).catch(() => {});
+    injectReorderStyles();
+
+    const parent = profiles[0].element.parentElement;
+    if (parent && !parent.classList.contains('mad68-flex-col')) {
+      parent.classList.add('mad68-flex-col');
     }
 
-    const active = profiles.find((p) => p.isActive);
+    const ordered = computeOrderedProfiles(profiles);
+    ordered.forEach((p, idx) => {
+      p.element.style.order = String(idx);
+      attachItemControls(p.element, p.name, idx, ordered.length);
+    });
+
+    const active = ordered.find((p) => p.isActive);
     if (active && active.name !== lastActiveProfileName) {
       lastActiveProfileName = active.name;
       invoke('report_active_profile', { profileName: active.name }).catch(() => {});
@@ -361,11 +562,11 @@
   }
 
   function switchToExistingProfile(profileName) {
-    const profiles = findProfileItems();
+    const profiles = computeOrderedProfiles(findProfileItems());
     if (profiles.length === 0) return false;
 
     const lower = profileName.toLowerCase();
-    let target =
+    const target =
       profiles.find((p) => p.name === profileName) ||
       profiles.find((p) => p.name.toLowerCase() === lower) ||
       profiles.find((p) => p.name.toLowerCase().includes(lower) || lower.includes(p.name.toLowerCase()));
@@ -381,22 +582,38 @@
     return false;
   }
 
-  function initBridge() {
-    // Capture manual sidebar clicks so switching profiles in UI also caches HID packets!
+  async function initBridge() {
+    try {
+      const order = await invoke('get_saved_profiles_order');
+      if (Array.isArray(order) && order.length > 0) {
+        savedOrder = order.map((n) => String(n).toLowerCase());
+      }
+    } catch (_) {}
+
+    // Capture manual sidebar clicks so switching profiles in UI also caches HID packets
     document.addEventListener(
       'click',
       (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('.mad68-reorder-controls')) {
+          return;
+        }
         const item = ev.target && ev.target.closest && ev.target.closest('.config-item');
         if (!item) return;
-        const found = findProfileItems().find((p) => p.element === item);
-        if (found && found.name) {
-          beginProfileHidRecording(found.name);
-        }
+        const name = extractProfileName(item);
+        if (name) beginProfileHidRecording(name);
       },
       true
     );
 
-    const observer = new MutationObserver(() => syncStateToRust());
+    let rafPending = false;
+    const observer = new MutationObserver(() => {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        applyOrderAndControls();
+      });
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,
@@ -415,9 +632,9 @@
     let checks = 0;
     const timer = setInterval(() => {
       checks++;
-      syncStateToRust();
+      applyOrderAndControls();
       if (checks >= 12) clearInterval(timer);
-    }, 1000);
+    }, 800);
   }
 
   if (document.readyState === 'loading') {
