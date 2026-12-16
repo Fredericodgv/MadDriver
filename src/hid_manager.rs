@@ -193,6 +193,7 @@ impl HidManager {
         let device = api
             .open_path(c_path.as_c_str())
             .map_err(|e| format!("Erro ao abrir dispositivo HID: {e}"))?;
+        let _ = device.set_blocking_mode(false);
 
         let dev_arc = Arc::new(Mutex::new(device));
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -206,7 +207,7 @@ impl HidManager {
             while !reader_stop.load(Ordering::Relaxed) {
                 let read_res = {
                     if let Ok(guard) = reader_dev.lock() {
-                        guard.read_timeout(&mut buf, 20)
+                        guard.read(&mut buf)
                     } else {
                         break;
                     }
@@ -221,10 +222,11 @@ impl HidManager {
                         };
                         let _ = app.emit("hid-input-report", event);
                     }
-                    Ok(_) => {}
+                    Ok(_) => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
                     Err(_) => {
-                        // Brief sleep on transient read errors so we don't spin CPU
-                        thread::sleep(Duration::from_millis(50));
+                        thread::sleep(Duration::from_millis(20));
                     }
                 }
             }
@@ -434,13 +436,9 @@ impl HidManager {
 }
 
 fn build_hid_packet(report_id: u8, payload: &[u8]) -> Vec<u8> {
-    let target_payload_len = payload.len().max(64);
-    let mut packet = Vec::with_capacity(1 + target_payload_len);
+    let mut packet = Vec::with_capacity(1 + payload.len());
     packet.push(report_id);
     packet.extend_from_slice(payload);
-    if payload.len() < 64 {
-        packet.resize(1 + 64, 0);
-    }
     packet
 }
 
