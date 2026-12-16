@@ -1,0 +1,472 @@
+use crate::profiles::MadProfileData;
+use hidapi::{HidApi, HidDevice};
+use serde::{Deserialize, Serialize};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const MAD_VID: u16 = 0x373B;
+pub const ROWS: usize = 5;
+pub const COLS: usize = 15;
+pub const TOTAL_KEYS: usize = ROWS * COLS;
+
+// DuckBread / VIA command IDs (Mu)
+const CMD_GET_KB_VALUE: u8 = 0x02;
+const CMD_SET_KB_VALUE: u8 = 0x03;
+const CMD_LIGHT_SET: u8 = 0x07;
+const CMD_LIGHT_GET: u8 = 0x08;
+
+// DuckBread custom sub-IDs (Bu)
+const SUB_CUSTOM_ID: u8 = 0x96;
+const SUB_DEADBAND: u8 = 0x0B;
+const SUB_BUFFER_TOG_TH: u8 = 0x0D;
+const SUB_BUFFER_RT: u8 = 0x0E;
+const SUB_FEATURE: u8 = 0x11;
+const SUB_LIGHT_INFO: u8 = 0x41;
+
+// Flash ops (Eu)
+const FLASH_NORMAL: u8 = 0x00;
+const FLASH_ERASE: u8 = 0x01;
+const FLASH_WRITE: u8 = 0x02;
+const FLASH_ERASE_AND_WRITE: u8 = 0x03;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LightInfo {
+    pub effect: u8,
+    pub speed: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub brightness: u8,
+}
+
+impl Default for LightInfo {
+    fn default() -> Self {
+        Self {
+            effect: 1,
+            speed: 128,
+            r: 59,
+            g: 130,
+            b: 246,
+            brightness: 180,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyboardFeature {
+    pub rgb_area: u8,
+    pub wasd_switch: bool,
+    pub mac_switch: bool,
+    pub win_lock: bool,
+    pub nkro_switch: bool,
+}
+
+impl Default for KeyboardFeature {
+    fn default() -> Self {
+        Self {
+            rgb_area: 0,
+            wasd_switch: false,
+            mac_switch: false,
+            win_lock: false,
+            nkro_switch: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct DeadBand {
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl Default for DeadBand {
+    fn default() -> Self {
+        Self {
+            top: 0.16,
+            bottom: 0.16,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct KeyPerf {
+    pub apc: f32,
+    pub rt_on: bool,
+    pub rt_press: f32,
+    pub rt_release: f32,
+}
+
+impl Default for KeyPerf {
+    fn default() -> Self {
+        Self {
+            apc: 1.50,
+            rt_on: false,
+            rt_press: 0.30,
+            rt_release: 0.30,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct KeyboardSnapshot {
+    pub product_name: String,
+    pub product_id: u16,
+    pub firmware_version: String,
+    pub light: LightInfo,
+    pub feature: KeyboardFeature,
+    pub deadband: DeadBand,
+    pub keys: Vec<KeyPerf>, // length = ROWS * COLS (75)
+}
+
+impl Default for KeyboardSnapshot {
+    fn default() -> Self {
+        Self {
+            product_name: "MAD68".to_string(),
+            product_id: 0,
+            firmware_version: String::new(),
+            light: LightInfo::default(),
+            feature: KeyboardFeature::default(),
+            deadband: DeadBand::default(),
+            keys: vec![KeyPerf::default(); TOTAL_KEYS],
+        }
+    }
+}
+
+pub struct Mad68Device {
+    device: HidDevice,
+    pub product_name: String,
+    pub product_id: u16,
+}
+
+impl Mad68Device {
+    pub fn connect() -> Result<Self, String> {
+        let api = HidApi::new().map_err(|e| format!("HidApi init error: {e}"))?;
+
+        let info = api
+            .device_list()
+            .find(|d| d.vendor_id() == MAD_VID && d.usage_page() == 0xFF60 && d.usage() == 0x61)
+            .or_else(|| {
+                api.device_list()
+                    .find(|d| d.vendor_id() == MAD_VID && d.usage_page() >= 0xFF00)
+            })
+            .ok_or_else(|| "Teclado MAD68 não encontrado".to_string())?;
+
+        let product_name = info
+            .product_string()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("MAD68 ({:04X})", info.product_id()));
+        let product_id = info.product_id();
+
+        let device = info
+            .open_device(&api)
+            .map_err(|e| format!("Erro ao abrir MAD68: {e}"))?;
+
+        Ok(Self {
+            device,
+            product_name,
+            product_id,
+        })
+    }
+
+    /// Sends a 32-byte Raw HID command (prepended with 0x00 report ID) and waits for matching response.
+    pub fn transfer(&self, payload: &[u8; 32]) -> Result<[u8; 32], String> {
+        let mut out = [0u8; 33];
+        out[0] = 0x00;
+        out[1..33].copy_from_slice(payload);
+
+        self.device
+            .write(&out)
+            .map_err(|e| format!("Erro ao escrever HID: {e}"))?;
+
+        let expected_cmd = payload[0];
+        let deadline = Instant::now() + Duration::from_millis(600);
+        let mut buf = [0u8; 64];
+
+        while Instant::now() < deadline {
+            match self.device.read_timeout(&mut buf, 50) {
+                Ok(n) if n >= 32 => {
+                    if buf[0] == expected_cmd {
+                        let mut resp = [0u8; 32];
+                        resp.copy_from_slice(&buf[..32]);
+                        return Ok(resp);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => return Err(format!("Erro ao ler HID: {e}")),
+            }
+        }
+
+        Err(format!("Timeout aguardando resposta HID (cmd {expected_cmd:#04x})"))
+    }
+
+    pub fn get_protocol_version(&self) -> Result<String, String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_GET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        let rx = self.transfer(&tx)?;
+        Ok(format!("{:x}.{:02x}", rx[5], rx[6]))
+    }
+
+    pub fn get_light_info(&self) -> Result<LightInfo, String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_LIGHT_GET;
+        tx[1] = SUB_LIGHT_INFO;
+        let rx = self.transfer(&tx)?;
+        Ok(LightInfo {
+            effect: rx[2],
+            speed: rx[4],
+            r: rx[5],
+            g: rx[6],
+            b: rx[7],
+            brightness: rx[8],
+        })
+    }
+
+    pub fn set_light_info(&self, info: &LightInfo) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_LIGHT_SET;
+        tx[1] = SUB_LIGHT_INFO;
+        tx[2] = info.effect;
+        tx[4] = info.speed;
+        tx[5] = info.r;
+        tx[6] = info.g;
+        tx[7] = info.b;
+        tx[8] = info.brightness;
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
+    pub fn get_feature(&self) -> Result<KeyboardFeature, String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_GET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_FEATURE;
+        let rx = self.transfer(&tx)?;
+        Ok(KeyboardFeature {
+            rgb_area: rx[3],
+            wasd_switch: rx[4] != 0,
+            mac_switch: rx[5] != 0,
+            win_lock: rx[6] != 0,
+            nkro_switch: rx[7] != 0,
+        })
+    }
+
+    pub fn set_feature(&self, feat: &KeyboardFeature) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_SET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_FEATURE;
+        tx[3] = feat.rgb_area;
+        tx[4] = u8::from(feat.wasd_switch);
+        tx[5] = u8::from(feat.mac_switch);
+        tx[6] = u8::from(feat.win_lock);
+        tx[7] = u8::from(feat.nkro_switch);
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
+    pub fn get_deadband(&self) -> Result<DeadBand, String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_GET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_DEADBAND;
+        let rx = self.transfer(&tx)?;
+        let top = u16::from_be_bytes([rx[3], rx[4]]) as f32 * 0.01;
+        let bottom = u16::from_be_bytes([rx[5], rx[6]]) as f32 * 0.01;
+        Ok(DeadBand { top, bottom })
+    }
+
+    pub fn set_deadband(&self, db: DeadBand) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_SET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_DEADBAND;
+        let top_u16 = (db.top.clamp(0.0, 2.0) * 100.0).round() as u16;
+        let bot_u16 = (db.bottom.clamp(0.0, 2.0) * 100.0).round() as u16;
+        tx[3..5].copy_from_slice(&top_u16.to_be_bytes());
+        tx[5..7].copy_from_slice(&bot_u16.to_be_bytes());
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
+    pub fn get_tog_th_all_v2(&self) -> Result<Vec<f32>, String> {
+        let chunks = (TOTAL_KEYS + 11) / 12;
+        let mut result = Vec::with_capacity(chunks * 12);
+
+        for i in 0..chunks {
+            let offset = (i * 12) as u16;
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_GET_KB_VALUE;
+            tx[1] = SUB_CUSTOM_ID;
+            tx[2] = SUB_BUFFER_TOG_TH;
+            tx[5..7].copy_from_slice(&offset.to_be_bytes());
+            tx[7] = 12;
+            let rx = self.transfer(&tx)?;
+            for k in 0..12 {
+                let raw = u16::from_be_bytes([rx[8 + k * 2], rx[9 + k * 2]]);
+                result.push((raw as f32 * 0.01).clamp(0.02, 4.0));
+            }
+        }
+
+        result.truncate(TOTAL_KEYS);
+        Ok(result)
+    }
+
+    pub fn set_tog_th_all_v2(&self, apcs: &[f32]) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(apcs.len() * 2);
+        for &apc in apcs {
+            let raw = (apc.clamp(0.02, 4.0) * 100.0).round() as u16;
+            bytes.extend_from_slice(&raw.to_be_bytes());
+        }
+
+        let chunks: Vec<&[u8]> = bytes.chunks(22).collect();
+        let total = chunks.len();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let flash_op = if total == 1 {
+                FLASH_ERASE_AND_WRITE
+            } else if i == 0 {
+                FLASH_ERASE
+            } else if i == total - 1 {
+                FLASH_WRITE
+            } else {
+                FLASH_NORMAL
+            };
+
+            let offset = (i * 11) as u16;
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_SET_KB_VALUE;
+            tx[1] = SUB_CUSTOM_ID;
+            tx[2] = SUB_BUFFER_TOG_TH;
+            tx[5..7].copy_from_slice(&offset.to_be_bytes());
+            tx[7] = (chunk.len() / 2) as u8;
+            tx[8] = flash_op;
+            tx[9..9 + chunk.len()].copy_from_slice(chunk);
+
+            self.transfer(&tx)?;
+            if i == 0 || i == total - 1 {
+                thread::sleep(Duration::from_millis(180));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_rt_all_v2(&self) -> Result<Vec<(bool, f32, f32)>, String> {
+        let chunks = (TOTAL_KEYS + 3) / 4;
+        let mut result = Vec::with_capacity(chunks * 4);
+
+        for i in 0..chunks {
+            let offset = (i * 4) as u16;
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_GET_KB_VALUE;
+            tx[1] = SUB_CUSTOM_ID;
+            tx[2] = SUB_BUFFER_RT;
+            tx[5..7].copy_from_slice(&offset.to_be_bytes());
+            tx[7] = 4;
+            let rx = self.transfer(&tx)?;
+            for k in 0..4 {
+                let base = 8 + k * 5;
+                let on = rx[base] != 0;
+                let release = (u16::from_be_bytes([rx[base + 1], rx[base + 2]]) as f32 * 0.01)
+                    .clamp(0.02, 4.0);
+                let press = (u16::from_be_bytes([rx[base + 3], rx[base + 4]]) as f32 * 0.01)
+                    .clamp(0.02, 4.0);
+                result.push((on, press, release));
+            }
+        }
+
+        result.truncate(TOTAL_KEYS);
+        Ok(result)
+    }
+
+    pub fn set_rt_all_v2(&self, keys: &[KeyPerf]) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(keys.len() * 5);
+        for k in keys {
+            bytes.push(u8::from(k.rt_on));
+            let rel = (k.rt_release.clamp(0.02, 4.0) * 100.0).round() as u16;
+            let prs = (k.rt_press.clamp(0.02, 4.0) * 100.0).round() as u16;
+            bytes.extend_from_slice(&rel.to_be_bytes());
+            bytes.extend_from_slice(&prs.to_be_bytes());
+        }
+
+        let chunks: Vec<&[u8]> = bytes.chunks(20).collect();
+        let total = chunks.len();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let flash_op = if total == 1 {
+                FLASH_ERASE_AND_WRITE
+            } else if i == 0 {
+                FLASH_ERASE
+            } else if i == total - 1 {
+                FLASH_WRITE
+            } else {
+                FLASH_NORMAL
+            };
+
+            let offset = (i * 4) as u16;
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_SET_KB_VALUE;
+            tx[1] = SUB_CUSTOM_ID;
+            tx[2] = SUB_BUFFER_RT;
+            tx[5..7].copy_from_slice(&offset.to_be_bytes());
+            tx[7] = (chunk.len() / 5) as u8;
+            tx[8] = flash_op;
+            tx[9..9 + chunk.len()].copy_from_slice(chunk);
+
+            self.transfer(&tx)?;
+            if i == 0 || i == total - 1 {
+                thread::sleep(Duration::from_millis(180));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read_snapshot(&self) -> Result<KeyboardSnapshot, String> {
+        let firmware_version = self.get_protocol_version()?;
+        let light = self.get_light_info().unwrap_or_default();
+        let feature = self.get_feature().unwrap_or_default();
+        let deadband = self.get_deadband().unwrap_or_default();
+        let apcs = self.get_tog_th_all_v2().unwrap_or_else(|_| vec![1.5; TOTAL_KEYS]);
+        let rts = self
+            .get_rt_all_v2()
+            .unwrap_or_else(|_| vec![(false, 0.3, 0.3); TOTAL_KEYS]);
+
+        let mut keys = Vec::with_capacity(TOTAL_KEYS);
+        for i in 0..TOTAL_KEYS {
+            let (rt_on, rt_press, rt_release) = rts.get(i).copied().unwrap_or((false, 0.3, 0.3));
+            keys.push(KeyPerf {
+                apc: apcs.get(i).copied().unwrap_or(1.5),
+                rt_on,
+                rt_press,
+                rt_release,
+            });
+        }
+
+        Ok(KeyboardSnapshot {
+            product_name: self.product_name.clone(),
+            product_id: self.product_id,
+            firmware_version,
+            light,
+            feature,
+            deadband,
+            keys,
+        })
+    }
+
+    pub fn apply_profile(&self, data: &MadProfileData) -> Result<(), String> {
+        if let Some(ref light) = data.light_info {
+            let _ = self.set_light_info(light);
+        }
+        if let Some(ref feat) = data.feature {
+            let _ = self.set_feature(feat);
+        }
+        if let Some(db) = data.deadband {
+            let _ = self.set_deadband(db);
+        }
+        if !data.apcs.is_empty() {
+            self.set_tog_th_all_v2(&data.apcs)?;
+        }
+        if !data.keys_rt.is_empty() {
+            self.set_rt_all_v2(&data.keys_rt)?;
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,974 @@
+use crate::hotkeys::{HotkeyAction, HotkeyController};
+use crate::mad68::{KeyboardSnapshot, Mad68Device, COLS, TOTAL_KEYS};
+use crate::profiles::ProfileStore;
+use crate::tray;
+use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+use std::collections::HashSet;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, Sender},
+    Arc, Mutex,
+};
+use std::thread;
+use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Performance,
+    Lighting,
+    Settings,
+}
+
+enum WorkerMsg {
+    SnapshotLoaded(Result<KeyboardSnapshot, String>),
+    StatusUpdate(String, bool),
+}
+
+struct KeyCap {
+    label: &'static str,
+    row: usize,
+    col: usize,
+    width_u: f32,
+}
+
+const MAD68_LAYOUT: &[&[KeyCap]] = &[
+    &[
+        KeyCap { label: "ESC", row: 0, col: 0, width_u: 1.0 },
+        KeyCap { label: "1", row: 0, col: 1, width_u: 1.0 },
+        KeyCap { label: "2", row: 0, col: 2, width_u: 1.0 },
+        KeyCap { label: "3", row: 0, col: 3, width_u: 1.0 },
+        KeyCap { label: "4", row: 0, col: 4, width_u: 1.0 },
+        KeyCap { label: "5", row: 0, col: 5, width_u: 1.0 },
+        KeyCap { label: "6", row: 0, col: 6, width_u: 1.0 },
+        KeyCap { label: "7", row: 0, col: 7, width_u: 1.0 },
+        KeyCap { label: "8", row: 0, col: 8, width_u: 1.0 },
+        KeyCap { label: "9", row: 0, col: 9, width_u: 1.0 },
+        KeyCap { label: "0", row: 0, col: 10, width_u: 1.0 },
+        KeyCap { label: "-", row: 0, col: 11, width_u: 1.0 },
+        KeyCap { label: "=", row: 0, col: 12, width_u: 1.0 },
+        KeyCap { label: "BKSP", row: 0, col: 13, width_u: 2.0 },
+        KeyCap { label: "INS", row: 0, col: 14, width_u: 1.0 },
+    ],
+    &[
+        KeyCap { label: "TAB", row: 1, col: 0, width_u: 1.5 },
+        KeyCap { label: "Q", row: 1, col: 1, width_u: 1.0 },
+        KeyCap { label: "W", row: 1, col: 2, width_u: 1.0 },
+        KeyCap { label: "E", row: 1, col: 3, width_u: 1.0 },
+        KeyCap { label: "R", row: 1, col: 4, width_u: 1.0 },
+        KeyCap { label: "T", row: 1, col: 5, width_u: 1.0 },
+        KeyCap { label: "Y", row: 1, col: 6, width_u: 1.0 },
+        KeyCap { label: "U", row: 1, col: 7, width_u: 1.0 },
+        KeyCap { label: "I", row: 1, col: 8, width_u: 1.0 },
+        KeyCap { label: "O", row: 1, col: 9, width_u: 1.0 },
+        KeyCap { label: "P", row: 1, col: 10, width_u: 1.0 },
+        KeyCap { label: "[", row: 1, col: 11, width_u: 1.0 },
+        KeyCap { label: "]", row: 1, col: 12, width_u: 1.0 },
+        KeyCap { label: "\\", row: 1, col: 13, width_u: 1.5 },
+        KeyCap { label: "DEL", row: 1, col: 14, width_u: 1.0 },
+    ],
+    &[
+        KeyCap { label: "CAPS", row: 2, col: 0, width_u: 1.75 },
+        KeyCap { label: "A", row: 2, col: 1, width_u: 1.0 },
+        KeyCap { label: "S", row: 2, col: 2, width_u: 1.0 },
+        KeyCap { label: "D", row: 2, col: 3, width_u: 1.0 },
+        KeyCap { label: "F", row: 2, col: 4, width_u: 1.0 },
+        KeyCap { label: "G", row: 2, col: 5, width_u: 1.0 },
+        KeyCap { label: "H", row: 2, col: 6, width_u: 1.0 },
+        KeyCap { label: "J", row: 2, col: 7, width_u: 1.0 },
+        KeyCap { label: "K", row: 2, col: 8, width_u: 1.0 },
+        KeyCap { label: "L", row: 2, col: 9, width_u: 1.0 },
+        KeyCap { label: ";", row: 2, col: 10, width_u: 1.0 },
+        KeyCap { label: "'", row: 2, col: 11, width_u: 1.0 },
+        KeyCap { label: "ENTER", row: 2, col: 13, width_u: 2.25 },
+        KeyCap { label: "PGUP", row: 2, col: 14, width_u: 1.0 },
+    ],
+    &[
+        KeyCap { label: "LSHIFT", row: 3, col: 0, width_u: 2.25 },
+        KeyCap { label: "Z", row: 3, col: 2, width_u: 1.0 },
+        KeyCap { label: "X", row: 3, col: 3, width_u: 1.0 },
+        KeyCap { label: "C", row: 3, col: 4, width_u: 1.0 },
+        KeyCap { label: "V", row: 3, col: 5, width_u: 1.0 },
+        KeyCap { label: "B", row: 3, col: 6, width_u: 1.0 },
+        KeyCap { label: "N", row: 3, col: 7, width_u: 1.0 },
+        KeyCap { label: "M", row: 3, col: 8, width_u: 1.0 },
+        KeyCap { label: ",", row: 3, col: 9, width_u: 1.0 },
+        KeyCap { label: ".", row: 3, col: 10, width_u: 1.0 },
+        KeyCap { label: "/", row: 3, col: 11, width_u: 1.0 },
+        KeyCap { label: "RSHIFT", row: 3, col: 12, width_u: 1.75 },
+        KeyCap { label: "↑", row: 3, col: 13, width_u: 1.0 },
+        KeyCap { label: "PGDN", row: 3, col: 14, width_u: 1.0 },
+    ],
+    &[
+        KeyCap { label: "CTRL", row: 4, col: 0, width_u: 1.25 },
+        KeyCap { label: "WIN", row: 4, col: 1, width_u: 1.25 },
+        KeyCap { label: "ALT", row: 4, col: 2, width_u: 1.25 },
+        KeyCap { label: "SPACE", row: 4, col: 6, width_u: 6.25 },
+        KeyCap { label: "ALT", row: 4, col: 10, width_u: 1.0 },
+        KeyCap { label: "FN", row: 4, col: 11, width_u: 1.0 },
+        KeyCap { label: "←", row: 4, col: 12, width_u: 1.0 },
+        KeyCap { label: "↓", row: 4, col: 13, width_u: 1.0 },
+        KeyCap { label: "→", row: 4, col: 14, width_u: 1.0 },
+    ],
+];
+
+const RGB_EFFECTS: &[(u8, &str)] = &[
+    (0, "Desligado"),
+    (1, "Estático"),
+    (2, "Respiração"),
+    (3, "Arco-Íris"),
+    (4, "Onda Colorida"),
+    (5, "Espectro"),
+    (6, "Reativo (Toque)"),
+    (7, "Ondulação"),
+    (10, "Chuva"),
+    (15, "Neon"),
+    (19, "Customizado"),
+];
+
+pub struct Mad68App {
+    tab: Tab,
+    connected: bool,
+    busy: bool,
+    status_text: String,
+    status_is_error: bool,
+    snapshot: KeyboardSnapshot,
+    selected_keys: HashSet<usize>,
+    edit_apc: f32,
+    edit_rt_on: bool,
+    edit_rt_press: f32,
+    edit_rt_release: f32,
+    profiles: Arc<Mutex<ProfileStore>>,
+    tray: Option<TrayIcon>,
+    hotkeys: HotkeyController,
+    rx: Receiver<WorkerMsg>,
+    tx: Sender<WorkerMsg>,
+    should_quit: Arc<AtomicBool>,
+    start_hidden_pending: bool,
+    autostart_enabled: bool,
+}
+
+impl Mad68App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool) -> Self {
+        apply_dark_theme(&cc.egui_ctx);
+
+        let profiles_store = ProfileStore::new();
+        let list = profiles_store.ordered_list();
+        let cur = profiles_store.current.clone();
+
+        let tray_icon = tray::create_tray(&list, cur.as_deref());
+        let mut hotkeys = HotkeyController::new();
+        hotkeys.register_for_count(list.len());
+
+        let (tx, rx) = mpsc::channel();
+        let profiles = Arc::new(Mutex::new(profiles_store));
+        let should_quit = Arc::new(AtomicBool::new(false));
+
+        // Background ticker wakes egui every 120ms so tray clicks & hotkeys work even when hidden!
+        let ctx_clone = cc.egui_ctx.clone();
+        let quit_clone = Arc::clone(&should_quit);
+        thread::spawn(move || {
+            while !quit_clone.load(Ordering::Relaxed) {
+                thread::sleep(std::time::Duration::from_millis(120));
+                ctx_clone.request_repaint();
+            }
+        });
+
+        let mut app = Self {
+            tab: Tab::Performance,
+            connected: false,
+            busy: false,
+            status_text: "Conectando ao MAD68...".to_string(),
+            status_is_error: false,
+            snapshot: KeyboardSnapshot::default(),
+            selected_keys: HashSet::new(),
+            edit_apc: 1.50,
+            edit_rt_on: false,
+            edit_rt_press: 0.30,
+            edit_rt_release: 0.30,
+            profiles,
+            tray: tray_icon,
+            hotkeys,
+            rx,
+            tx,
+            should_quit,
+            start_hidden_pending: start_hidden,
+            autostart_enabled: tray::is_autostart_enabled(),
+        };
+
+        app.trigger_refresh_keyboard();
+        app
+    }
+
+    fn trigger_refresh_keyboard(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.status_text = "Lendo dados do MAD68 via HID...".to_string();
+        self.status_is_error = false;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let res = Mad68Device::connect().and_then(|dev| dev.read_snapshot());
+            let _ = tx.send(WorkerMsg::SnapshotLoaded(res));
+        });
+    }
+
+    fn trigger_apply_profile(&mut self, profile_name: String) {
+        let data_res = {
+            let mut store = self.profiles.lock().unwrap();
+            store.current = Some(profile_name.clone());
+            store.load_profile_data(&profile_name)
+        };
+        self.refresh_tray();
+
+        let data = match data_res {
+            Ok(d) => d,
+            Err(e) => {
+                self.status_text = format!("Erro ao ler perfil: {e}");
+                self.status_is_error = true;
+                return;
+            }
+        };
+
+        // Update local UI snapshot immediately so sliders/RGB reflect the profile
+        if let Some(ref l) = data.light_info {
+            self.snapshot.light = l.clone();
+        }
+        if let Some(ref f) = data.feature {
+            self.snapshot.feature = f.clone();
+        }
+        if let Some(db) = data.deadband {
+            self.snapshot.deadband = db;
+        }
+        if data.keys_rt.len() == TOTAL_KEYS {
+            self.snapshot.keys = data.keys_rt.clone();
+        }
+
+        self.busy = true;
+        self.status_text = format!("Aplicando perfil '{profile_name}' via HID...");
+        self.status_is_error = false;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let start = std::time::Instant::now();
+            match Mad68Device::connect().and_then(|dev| dev.apply_profile(&data)) {
+                Ok(()) => {
+                    let ms = start.elapsed().as_millis();
+                    let _ = tx.send(WorkerMsg::StatusUpdate(
+                        format!("Perfil '{profile_name}' aplicado no MAD68 ({ms} ms)"),
+                        false,
+                    ));
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::StatusUpdate(
+                        format!("Falha ao aplicar '{profile_name}': {e}"),
+                        true,
+                    ));
+                }
+            }
+        });
+    }
+
+    fn refresh_tray(&mut self) {
+        let (list, cur) = {
+            let store = self.profiles.lock().unwrap();
+            (store.ordered_list(), store.current.clone())
+        };
+        if let Some(ref t) = self.tray {
+            tray::update_tray(t, &list, cur.as_deref());
+        }
+        self.hotkeys.register_for_count(list.len());
+    }
+
+    fn poll_system_events(&mut self, ctx: &egui::Context) {
+        // 1. Worker messages
+        while let Ok(msg) = self.rx.try_recv() {
+            self.busy = false;
+            match msg {
+                WorkerMsg::SnapshotLoaded(Ok(snap)) => {
+                    self.connected = true;
+                    self.status_text = format!(
+                        "{} conectado (FW {})",
+                        snap.product_name, snap.firmware_version
+                    );
+                    self.status_is_error = false;
+                    self.snapshot = snap;
+                    if let Some(first) = self.snapshot.keys.first() {
+                        self.edit_apc = first.apc;
+                        self.edit_rt_on = first.rt_on;
+                        self.edit_rt_press = first.rt_press;
+                        self.edit_rt_release = first.rt_release;
+                    }
+                }
+                WorkerMsg::SnapshotLoaded(Err(e)) => {
+                    self.connected = false;
+                    self.status_text = e;
+                    self.status_is_error = true;
+                }
+                WorkerMsg::StatusUpdate(text, is_err) => {
+                    self.status_text = text;
+                    self.status_is_error = is_err;
+                    if !is_err {
+                        self.connected = true;
+                    }
+                }
+            }
+        }
+
+        // 2. Tray icon click -> show window
+        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            }
+            | TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+
+        // 3. Tray context menu events
+        while let Ok(ev) = MenuEvent::receiver().try_recv() {
+            let id = ev.id.0.as_str();
+            if let Some(name) = id.strip_prefix("profile:") {
+                self.trigger_apply_profile(name.to_string());
+            } else {
+                match id {
+                    "open" => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                    "folder" => {
+                        let dir = self.profiles.lock().unwrap().profiles_dir();
+                        open_folder_in_explorer(&dir);
+                    }
+                    "autostart" => {
+                        self.autostart_enabled = tray::toggle_autostart();
+                        self.refresh_tray();
+                    }
+                    "quit" => {
+                        self.should_quit.store(true, Ordering::SeqCst);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // 4. Global hotkeys (Ctrl+Alt+1..9, Ctrl+Alt+N, Ctrl+Alt+P)
+        while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
+            if ev.state != HotKeyState::Pressed {
+                continue;
+            }
+            if let Some(action) = self.hotkeys.action_for(ev.id) {
+                let target_name = {
+                    let store = self.profiles.lock().unwrap();
+                    let list = store.ordered_list();
+                    if list.is_empty() {
+                        None
+                    } else {
+                        match action {
+                            HotkeyAction::ProfileIndex(i) => list.get(i).map(|p| p.name.clone()),
+                            HotkeyAction::NextProfile => {
+                                let cur = store.current_index();
+                                list.get((cur + 1) % list.len()).map(|p| p.name.clone())
+                            }
+                            HotkeyAction::PrevProfile => {
+                                let cur = store.current_index();
+                                let len = list.len();
+                                list.get((cur + len - 1) % len).map(|p| p.name.clone())
+                            }
+                        }
+                    }
+                };
+                if let Some(name) = target_name {
+                    self.trigger_apply_profile(name);
+                }
+            }
+        }
+    }
+
+    fn render_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.label(RichText::new("PERFIS").size(12.0).strong().color(Color32::from_rgb(148, 163, 184)));
+        ui.add_space(6.0);
+
+        let (list, current) = {
+            let store = self.profiles.lock().unwrap();
+            (store.ordered_list(), store.current.clone())
+        };
+
+        let mut move_req: Option<(usize, isize)> = None;
+        let mut apply_req: Option<String> = None;
+
+        egui::ScrollArea::vertical().id_salt("profiles_scroll").show(ui, |ui| {
+            let total = list.len();
+            for (idx, item) in list.iter().enumerate() {
+                let is_active = current
+                    .as_deref()
+                    .map(|c| c.eq_ignore_ascii_case(&item.name))
+                    .unwrap_or(false);
+
+                let bg = if is_active {
+                    Color32::from_rgb(30, 58, 138)
+                } else {
+                    Color32::from_rgb(28, 33, 44)
+                };
+                let border = if is_active {
+                    Color32::from_rgb(59, 130, 246)
+                } else {
+                    Color32::from_rgb(45, 52, 68)
+                };
+
+                egui::Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0, border))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(8, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if idx < 9 {
+                                ui.label(
+                                    RichText::new(format!("#{}", idx + 1))
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(147, 197, 253)),
+                                );
+                            }
+
+                            let btn = ui.add(
+                                egui::Button::new(
+                                    RichText::new(&item.name)
+                                        .size(13.0)
+                                        .color(Color32::WHITE),
+                                )
+                                .frame(false),
+                            );
+                            if btn.clicked() {
+                                apply_req = Some(item.name.clone());
+                            }
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let down_btn = ui.add_enabled(
+                                    idx + 1 < total,
+                                    egui::Button::new(RichText::new("▼").size(10.0)).min_size(Vec2::new(20.0, 20.0)),
+                                );
+                                if down_btn.on_hover_text("Mover para baixo").clicked() {
+                                    move_req = Some((idx, 1));
+                                }
+
+                                let up_btn = ui.add_enabled(
+                                    idx > 0,
+                                    egui::Button::new(RichText::new("▲").size(10.0)).min_size(Vec2::new(20.0, 20.0)),
+                                );
+                                if up_btn.on_hover_text("Mover para cima").clicked() {
+                                    move_req = Some((idx, -1));
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
+
+        if let Some((idx, delta)) = move_req {
+            let changed = self.profiles.lock().unwrap().move_profile(idx, delta);
+            if changed {
+                self.refresh_tray();
+                self.status_text = "Ordem dos perfis salva (atalhos atualizados)".to_string();
+                self.status_is_error = false;
+            }
+        }
+        if let Some(name) = apply_req {
+            self.trigger_apply_profile(name);
+        }
+
+        ui.with_layout(
+            egui::Layout::bottom_up(egui::Align::Center).with_cross_justify(true),
+            |ui| {
+            ui.add_space(6.0);
+            if ui.button("📂 Abrir Pasta de Perfis").clicked() {
+                let dir = self.profiles.lock().unwrap().profiles_dir();
+                open_folder_in_explorer(&dir);
+            }
+            ui.add_space(4.0);
+            if ui.button("➕ Importar .mad-keyboard-config").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Importar Perfil MAD68")
+                    .add_filter("MAD68 Config", &["mad-keyboard-config"])
+                    .pick_file()
+                {
+                    let res = self.profiles.lock().unwrap().import_file(&path);
+                    match res {
+                        Ok(name) => {
+                            self.refresh_tray();
+                            self.status_text = format!("Perfil '{name}' importado!");
+                            self.status_is_error = false;
+                        }
+                        Err(e) => {
+                            self.status_text = e;
+                            self.status_is_error = true;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn render_performance_tab(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Layout MAD68 (68%)").size(15.0).strong());
+            ui.add_space(12.0);
+            if ui.button("Selecionar Todas").clicked() {
+                self.selected_keys = (0..TOTAL_KEYS).collect();
+            }
+            if ui.button("WASD").clicked() {
+                self.selected_keys.clear();
+                for &(r, c) in &[(1, 2), (2, 1), (2, 2), (2, 3)] {
+                    self.selected_keys.insert(r * COLS + c);
+                }
+            }
+            if ui.button("Limpar Seleção").clicked() {
+                self.selected_keys.clear();
+            }
+            ui.label(
+                RichText::new(format!("({} selecionada(s))", self.selected_keys.len()))
+                    .size(12.0)
+                    .color(Color32::from_rgb(148, 163, 184)),
+            );
+        });
+
+        ui.add_space(8.0);
+
+        // Interactive 68% Keyboard Visual Grid
+        let unit = 44.0;
+        let gap = 4.0;
+        let ctrl_held = ui.input(|i| i.modifiers.ctrl);
+
+        egui::Frame::new()
+            .fill(Color32::from_rgb(18, 22, 30))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(40, 48, 64)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                for row in MAD68_LAYOUT {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                        for cap in *row {
+                            let idx = cap.row * COLS + cap.col;
+                            let perf = self.snapshot.keys.get(idx).copied().unwrap_or_default();
+                            let selected = self.selected_keys.contains(&idx);
+                            let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
+                            let h = 44.0;
+
+                            let fill = if selected {
+                                Color32::from_rgb(37, 99, 235)
+                            } else if perf.rt_on {
+                                Color32::from_rgb(18, 56, 78)
+                            } else {
+                                Color32::from_rgb(30, 36, 48)
+                            };
+                            let stroke = if selected {
+                                Stroke::new(1.5, Color32::from_rgb(147, 197, 253))
+                            } else if perf.rt_on {
+                                Stroke::new(1.0, Color32::from_rgb(14, 165, 233))
+                            } else {
+                                Stroke::new(1.0, Color32::from_rgb(55, 65, 81))
+                            };
+
+                            let label = format!("{}\n{:.2}", cap.label, perf.apc);
+                            let btn = egui::Button::new(
+                                RichText::new(label).size(10.5).color(Color32::WHITE),
+                            )
+                            .fill(fill)
+                            .stroke(stroke)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::new(w, h));
+
+                            if ui.add(btn).clicked() {
+                                if ctrl_held {
+                                    if !self.selected_keys.remove(&idx) {
+                                        self.selected_keys.insert(idx);
+                                    }
+                                } else {
+                                    self.selected_keys.clear();
+                                    self.selected_keys.insert(idx);
+                                }
+                                self.edit_apc = perf.apc;
+                                self.edit_rt_on = perf.rt_on;
+                                self.edit_rt_press = perf.rt_press;
+                                self.edit_rt_release = perf.rt_release;
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
+
+        ui.add_space(12.0);
+
+        // Actuation & Rapid Trigger Controls
+        egui::Frame::new()
+            .fill(Color32::from_rgb(22, 27, 36))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 68)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.columns(2, |cols| {
+                    cols[0].label(RichText::new("Ponto de Atuação & Rapid Trigger").strong());
+                    cols[0].add_space(6.0);
+                    cols[0].add(
+                        egui::Slider::new(&mut self.edit_apc, 0.10..=4.00)
+                            .step_by(0.02)
+                            .text("Atuação (mm)"),
+                    );
+                    cols[0].checkbox(&mut self.edit_rt_on, "Ativar Rapid Trigger (RT)");
+                    cols[0].add_enabled(
+                        self.edit_rt_on,
+                        egui::Slider::new(&mut self.edit_rt_press, 0.02..=2.00)
+                            .step_by(0.02)
+                            .text("RT Pressionar (mm)"),
+                    );
+                    cols[0].add_enabled(
+                        self.edit_rt_on,
+                        egui::Slider::new(&mut self.edit_rt_release, 0.02..=2.00)
+                            .step_by(0.02)
+                            .text("RT Soltar (mm)"),
+                    );
+
+                    cols[1].label(RichText::new("Zona Morta (Deadzone Global)").strong());
+                    cols[1].add_space(6.0);
+                    cols[1].add(
+                        egui::Slider::new(&mut self.snapshot.deadband.top, 0.00..=1.00)
+                            .step_by(0.02)
+                            .text("Topo (mm)"),
+                    );
+                    cols[1].add(
+                        egui::Slider::new(&mut self.snapshot.deadband.bottom, 0.00..=1.00)
+                            .step_by(0.02)
+                            .text("Fundo (mm)"),
+                    );
+                    cols[1].add_space(10.0);
+
+                    let apply_btn = cols[1].add_enabled(
+                        !self.busy,
+                        egui::Button::new(RichText::new("⚡ Aplicar no Teclado").strong().color(Color32::WHITE))
+                            .fill(Color32::from_rgb(37, 99, 235))
+                            .min_size(Vec2::new(190.0, 32.0)),
+                    );
+
+                    if apply_btn.clicked() {
+                        let targets: Vec<usize> = if self.selected_keys.is_empty() {
+                            (0..TOTAL_KEYS).collect()
+                        } else {
+                            self.selected_keys.iter().copied().collect()
+                        };
+                        for idx in targets {
+                            if let Some(k) = self.snapshot.keys.get_mut(idx) {
+                                k.apc = self.edit_apc;
+                                k.rt_on = self.edit_rt_on;
+                                k.rt_press = self.edit_rt_press;
+                                k.rt_release = self.edit_rt_release;
+                            }
+                        }
+
+                        let apcs: Vec<f32> = self.snapshot.keys.iter().map(|k| k.apc).collect();
+                        let keys = self.snapshot.keys.clone();
+                        let db = self.snapshot.deadband;
+                        self.busy = true;
+                        self.status_text = "Gravando performance no MAD68...".to_string();
+                        self.status_is_error = false;
+                        let tx = self.tx.clone();
+                        thread::spawn(move || {
+                            let res = Mad68Device::connect().and_then(|dev| {
+                                dev.set_deadband(db)?;
+                                dev.set_tog_th_all_v2(&apcs)?;
+                                dev.set_rt_all_v2(&keys)?;
+                                Ok(())
+                            });
+                            match res {
+                                Ok(()) => {
+                                    let _ = tx.send(WorkerMsg::StatusUpdate(
+                                        "Performance gravada no teclado!".to_string(),
+                                        false,
+                                    ));
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+    }
+
+    fn render_lighting_tab(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(Color32::from_rgb(22, 27, 36))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 68)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Iluminação RGB do MAD68").size(16.0).strong());
+                ui.add_space(10.0);
+
+                let cur_name = RGB_EFFECTS
+                    .iter()
+                    .find(|(id, _)| *id == self.snapshot.light.effect)
+                    .map(|(_, n)| *n)
+                    .unwrap_or("Outro");
+
+                egui::ComboBox::from_label("Efeito")
+                    .selected_text(format!("{} ({})", cur_name, self.snapshot.light.effect))
+                    .show_ui(ui, |ui| {
+                        for &(id, name) in RGB_EFFECTS {
+                            ui.selectable_value(&mut self.snapshot.light.effect, id, name);
+                        }
+                    });
+
+                ui.add_space(8.0);
+                ui.add(egui::Slider::new(&mut self.snapshot.light.brightness, 0..=255).text("Brilho"));
+                ui.add(egui::Slider::new(&mut self.snapshot.light.speed, 0..=255).text("Velocidade"));
+
+                ui.add_space(8.0);
+                let mut rgb = [
+                    self.snapshot.light.r,
+                    self.snapshot.light.g,
+                    self.snapshot.light.b,
+                ];
+                ui.horizontal(|ui| {
+                    ui.label("Cor:");
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        self.snapshot.light.r = rgb[0];
+                        self.snapshot.light.g = rgb[1];
+                        self.snapshot.light.b = rgb[2];
+                    }
+                });
+
+                ui.add_space(12.0);
+                if ui
+                    .add_enabled(
+                        !self.busy,
+                        egui::Button::new(RichText::new("🌈 Aplicar RGB").strong().color(Color32::WHITE))
+                            .fill(Color32::from_rgb(37, 99, 235))
+                            .min_size(Vec2::new(160.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    let light = self.snapshot.light.clone();
+                    self.busy = true;
+                    self.status_text = "Aplicando RGB...".to_string();
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let res = Mad68Device::connect().and_then(|dev| dev.set_light_info(&light));
+                        match res {
+                            Ok(()) => {
+                                let _ = tx.send(WorkerMsg::StatusUpdate(
+                                    "RGB atualizado no MAD68!".to_string(),
+                                    false,
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
+    fn render_settings_tab(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(Color32::from_rgb(22, 27, 36))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 68)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Recursos do Teclado").size(15.0).strong());
+                ui.add_space(8.0);
+                ui.checkbox(&mut self.snapshot.feature.win_lock, "Bloquear tecla Windows (Win Lock)");
+                ui.checkbox(&mut self.snapshot.feature.nkro_switch, "N-Key Rollover (NKRO)");
+                ui.checkbox(&mut self.snapshot.feature.wasd_switch, "Trocar WASD ↔ Setas");
+                ui.checkbox(&mut self.snapshot.feature.mac_switch, "Modo macOS");
+
+                ui.add_space(8.0);
+                if ui
+                    .add_enabled(
+                        !self.busy,
+                        egui::Button::new("Salvar Recursos no Teclado"),
+                    )
+                    .clicked()
+                {
+                    let feat = self.snapshot.feature.clone();
+                    self.busy = true;
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let res = Mad68Device::connect().and_then(|dev| dev.set_feature(&feat));
+                        match res {
+                            Ok(()) => {
+                                let _ = tx.send(WorkerMsg::StatusUpdate(
+                                    "Recursos salvos no MAD68!".to_string(),
+                                    false,
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                            }
+                        }
+                    });
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Sistema & Atalhos Globais").size(15.0).strong());
+                ui.add_space(6.0);
+                if ui
+                    .checkbox(
+                        &mut self.autostart_enabled,
+                        "Iniciar automaticamente com o Windows (minimizado no tray)",
+                    )
+                    .changed()
+                {
+                    self.autostart_enabled = tray::toggle_autostart();
+                    self.refresh_tray();
+                }
+
+                ui.add_space(8.0);
+                ui.label("• Ctrl + Alt + 1..9  →  Trocar direto para o perfil na posição 1..9");
+                ui.label("• Ctrl + Alt + N     →  Próximo perfil");
+                ui.label("• Ctrl + Alt + P     →  Perfil anterior");
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("100% Rust Nativo (egui + hidapi) — Zero WebView2 / Zero Chromium.")
+                        .size(12.0)
+                        .color(Color32::from_rgb(74, 222, 128)),
+                );
+            });
+    }
+}
+
+impl eframe::App for Mad68App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.start_hidden_pending {
+            self.start_hidden_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        // Intercept close button (X) -> hide to System Tray unless quitting explicitly
+        if ctx.input(|i| i.viewport().close_requested()) && !self.should_quit.load(Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        self.poll_system_events(ctx);
+
+        // Top Header Bar
+        egui::TopBottomPanel::top("top_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(15, 18, 25))
+                    .inner_margin(egui::Margin::symmetric(14, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("MAD68 DRIVER").size(16.0).strong().color(Color32::WHITE));
+                    ui.label(
+                        RichText::new("RUST NATIVE")
+                            .size(10.0)
+                            .strong()
+                            .color(Color32::from_rgb(74, 222, 128)),
+                    );
+                    ui.add_space(16.0);
+
+                    ui.selectable_value(&mut self.tab, Tab::Performance, "⚡ Performance");
+                    ui.selectable_value(&mut self.tab, Tab::Lighting, "🌈 Iluminação");
+                    ui.selectable_value(&mut self.tab, Tab::Settings, "⚙ Configurações");
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(!self.busy, egui::Button::new("🔄 Reconectar")).clicked() {
+                            self.trigger_refresh_keyboard();
+                        }
+                        let (dot_color, conn_txt) = if self.connected {
+                            (
+                                Color32::from_rgb(74, 222, 128),
+                                format!("● {} (FW {})", self.snapshot.product_name, self.snapshot.firmware_version),
+                            )
+                        } else {
+                            (Color32::from_rgb(248, 113, 113), "● Desconectado".to_string())
+                        };
+                        ui.label(RichText::new(conn_txt).size(12.0).color(dot_color));
+                    });
+                });
+            });
+
+        // Bottom Status Bar
+        egui::TopBottomPanel::bottom("status_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(15, 18, 25))
+                    .inner_margin(egui::Margin::symmetric(14, 6)),
+            )
+            .show(ctx, |ui| {
+                let color = if self.status_is_error {
+                    Color32::from_rgb(248, 113, 113)
+                } else {
+                    Color32::from_rgb(148, 163, 184)
+                };
+                ui.label(RichText::new(&self.status_text).size(12.0).color(color));
+            });
+
+        // Left Sidebar (Profiles + Reordering)
+        egui::SidePanel::left("profiles_panel")
+            .exact_width(235.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(18, 22, 30))
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
+            )
+            .show(ctx, |ui| {
+                self.render_sidebar(ui);
+            });
+
+        // Main Content Area
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(13, 16, 22))
+                    .inner_margin(egui::Margin::same(14)),
+            )
+            .show(ctx, |ui| {
+                match self.tab {
+                    Tab::Performance => self.render_performance_tab(ui),
+                    Tab::Lighting => self.render_lighting_tab(ui),
+                    Tab::Settings => self.render_settings_tab(ui),
+                }
+            });
+    }
+}
+
+fn apply_dark_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = Color32::from_rgb(13, 16, 22);
+    visuals.panel_fill = Color32::from_rgb(13, 16, 22);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(30, 36, 48);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(45, 55, 72);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(37, 99, 235);
+    ctx.set_visuals(visuals);
+}
+
+fn open_folder_in_explorer(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}

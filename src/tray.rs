@@ -1,174 +1,93 @@
-use crate::AppState;
-use std::sync::atomic::Ordering;
-use tauri::{
-    image::Image,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
-};
-use tauri_plugin_autostart::ManagerExt as AutostartExt;
-use tauri_plugin_opener::OpenerExt;
+use crate::profiles::ProfileItem;
+use auto_launch::AutoLaunch;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-pub const TRAY_ID: &str = "mad68-tray";
-
-pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
-    let icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))
-        .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))?;
-
-    let menu = build_tray_menu(app)?;
-
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .tooltip("MAD68 Driver (Rust Hybrid)")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            handle_tray_menu_event(app, event.id.as_ref());
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::DoubleClick {
-                button: MouseButton::Left,
-                ..
-            }
-            | TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                let app = tray.app_handle();
-                crate::open_or_focus_driver_window(app);
-            }
-        })
-        .build(app)?;
-
-    Ok(())
+pub fn build_auto_launch() -> Option<AutoLaunch> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_str = exe.to_string_lossy().to_string();
+    Some(AutoLaunch::new("MAD68 Driver", &exe_str, &["--hidden"]))
 }
 
-pub fn update_tray_menu(app: &AppHandle) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app) {
-            let _ = tray.set_menu(Some(menu));
+pub fn is_autostart_enabled() -> bool {
+    build_auto_launch()
+        .and_then(|al| al.is_enabled().ok())
+        .unwrap_or(false)
+}
+
+pub fn toggle_autostart() -> bool {
+    if let Some(al) = build_auto_launch() {
+        let enabled = al.is_enabled().unwrap_or(false);
+        if enabled {
+            let _ = al.disable();
+            return false;
+        } else {
+            let _ = al.enable();
+            return true;
         }
     }
+    false
 }
 
-fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let state = app.state::<AppState>();
-    let profiles = state.profiles.get_profiles();
-    let current = state
-        .profiles
-        .get_current_profile()
-        .unwrap_or_else(|| "Nenhum".to_string());
-    let window_open = app.get_webview_window("main").is_some();
+pub fn load_tray_icon() -> Option<Icon> {
+    let img = image::load_from_memory(include_bytes!("../icons/tray-icon.png")).ok()?;
+    let rgba = img.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    Icon::from_rgba(rgba.into_raw(), w, h).ok()
+}
 
-    let menu = Menu::new(app)?;
+pub fn create_tray(profiles: &[ProfileItem], current: Option<&str>) -> Option<TrayIcon> {
+    let icon = load_tray_icon()?;
+    let menu = build_menu(profiles, current);
+    TrayIconBuilder::new()
+        .with_tooltip("MAD68 Driver (Rust Native)")
+        .with_icon(icon)
+        .with_menu(Box::new(menu))
+        .build()
+        .ok()
+}
 
-    let header = MenuItem::with_id(
-        app,
-        "header",
-        if window_open {
-            "MAD68 Driver (UI Aberta)"
-        } else {
-            "MAD68 Driver (Modo Leve ⚡)"
-        },
-        false,
-        None::<&str>,
-    )?;
-    menu.append(&header)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
+pub fn update_tray(tray: &TrayIcon, profiles: &[ProfileItem], current: Option<&str>) {
+    let menu = build_menu(profiles, current);
+    tray.set_menu(Some(Box::new(menu)));
+}
 
-    let current_item = MenuItem::with_id(
-        app,
-        "current_profile",
-        format!("Perfil Atual: {current}"),
-        false,
-        None::<&str>,
-    )?;
-    menu.append(&current_item)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
+fn build_menu(profiles: &[ProfileItem], current: Option<&str>) -> Menu {
+    let menu = Menu::new();
+    let cur_label = current.unwrap_or("Nenhum");
 
-    for (idx, prof) in profiles.iter().enumerate() {
-        let is_active = prof.name.eq_ignore_ascii_case(&current);
-        let shortcut_hint = if idx < 9 {
+    let _ = menu.append(&MenuItem::with_id("hdr", "MAD68 Driver (Rust Native ⚡)", false, None));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::with_id("cur", format!("Perfil Atual: {cur_label}"), false, None));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+
+    for (idx, p) in profiles.iter().enumerate() {
+        let checked = current
+            .map(|c| c.eq_ignore_ascii_case(&p.name))
+            .unwrap_or(false);
+        let hint = if idx < 9 {
             format!("  (Ctrl+Alt+{})", idx + 1)
         } else {
             String::new()
         };
-        let hid_badge = if prof.cached_hid { " ⚡" } else { "" };
-        let label = format!("{}{}{}", prof.name, hid_badge, shortcut_hint);
-        let item_id = format!("profile:{}", prof.name);
-
-        let item = CheckMenuItem::with_id(app, item_id, label, true, is_active, None::<&str>)?;
-        menu.append(&item)?;
+        let label = format!("{}{}", p.name, hint);
+        let item = CheckMenuItem::with_id(format!("profile:{}", p.name), label, true, checked, None);
+        let _ = menu.append(&item);
     }
 
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-
-    let open_item = MenuItem::with_id(app, "open_driver", "Abrir Driver", true, None::<&str>)?;
-    menu.append(&open_item)?;
-
-    let folder_item = MenuItem::with_id(
-        app,
-        "open_profiles_dir",
-        "Abrir Pasta de Perfis",
-        true,
-        None::<&str>,
-    )?;
-    menu.append(&folder_item)?;
-
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-
-    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    let autostart_item = CheckMenuItem::with_id(
-        app,
-        "toggle_autostart",
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::with_id("open", "Abrir Driver", true, None));
+    let _ = menu.append(&MenuItem::with_id("folder", "Abrir Pasta de Perfis", true, None));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&CheckMenuItem::with_id(
+        "autostart",
         "Iniciar com o Windows",
         true,
-        autostart_enabled,
-        None::<&str>,
-    )?;
-    menu.append(&autostart_item)?;
+        is_autostart_enabled(),
+        None,
+    ));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&MenuItem::with_id("quit", "Sair", true, None));
 
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-
-    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    menu.append(&quit_item)?;
-
-    Ok(menu)
-}
-
-fn handle_tray_menu_event(app: &AppHandle, id: &str) {
-    if let Some(profile_name) = id.strip_prefix("profile:") {
-        crate::activate_profile(app, profile_name.to_string());
-        return;
-    }
-
-    match id {
-        "open_driver" => {
-            crate::open_or_focus_driver_window(app);
-        }
-        "open_profiles_dir" => {
-            let state = app.state::<AppState>();
-            let dir = state.profiles.profiles_dir();
-            let _ = app.opener().open_path(dir.to_string_lossy().to_string(), None::<&str>);
-        }
-        "toggle_autostart" => {
-            let autostart = app.autolaunch();
-            let enabled = autostart.is_enabled().unwrap_or(false);
-            if enabled {
-                let _ = autostart.disable();
-            } else {
-                let _ = autostart.enable();
-            }
-            update_tray_menu(app);
-        }
-        "quit" => {
-            let state = app.state::<AppState>();
-            state.is_quitting.store(true, Ordering::SeqCst);
-            state.hid.close_all();
-            app.exit(0);
-        }
-        _ => {}
-    }
+    menu
 }

@@ -1,3 +1,3 @@
 fn main() {
-    tauri_build::build()
+    // Pure Rust native build - no Tauri codegen needed
 }
