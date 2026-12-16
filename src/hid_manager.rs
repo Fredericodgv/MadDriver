@@ -3,13 +3,22 @@ use hidapi::{HidApi, HidDevice};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::CString;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+
+pub fn debug_log(msg: &str) {
+    let path = std::env::temp_dir().join("mad68-hid.log");
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::ipc::Channel;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +172,11 @@ impl HidManager {
     }
 
     /// Opens a HID device by path and starts its background inputreport reader thread.
-    pub fn open_device(&self, app: AppHandle, device_id: String) -> Result<(), String> {
+    pub fn open_device(
+        &self,
+        device_id: String,
+        on_report: Channel<HidInputReportEvent>,
+    ) -> Result<(), String> {
         {
             let map = self.open_devices.lock().map_err(|_| "Mutex poisoned")?;
             if map.contains_key(&device_id) {
@@ -190,10 +203,16 @@ impl HidManager {
             .ok_or_else(|| format!("Dispositivo HID não encontrado: {device_id}"))?;
 
         let c_path = CString::new(device_id.as_str()).map_err(|e| format!("Caminho inválido: {e}"))?;
+        debug_log(&format!("[open_device] opening {:04x}:{:04x} up={:#x} u={:#x} path={}", info.vendor_id, info.product_id, info.usage_page, info.usage, device_id));
         let device = api
             .open_path(c_path.as_c_str())
-            .map_err(|e| format!("Erro ao abrir dispositivo HID: {e}"))?;
+            .map_err(|e| {
+                let err = format!("Erro ao abrir dispositivo HID: {e}");
+                debug_log(&format!("[open_device] ERR: {err}"));
+                err
+            })?;
         let _ = device.set_blocking_mode(false);
+        debug_log("[open_device] OK");
 
         let dev_arc = Arc::new(Mutex::new(device));
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -220,13 +239,16 @@ impl HidManager {
                             report_id: 0,
                             data_b64: B64.encode(&buf[..n]),
                         };
-                        let _ = app.emit("hid-input-report", event);
+                        if let Err(e) = on_report.send(event) {
+                            debug_log(&format!("[channel.send] ERR: {e}"));
+                        }
                     }
                     Ok(_) => {
                         thread::sleep(Duration::from_millis(2));
                     }
-                    Err(_) => {
-                        thread::sleep(Duration::from_millis(20));
+                    Err(e) => {
+                        debug_log(&format!("[read] ERR: {e}"));
+                        thread::sleep(Duration::from_millis(50));
                     }
                 }
             }
@@ -277,7 +299,11 @@ impl HidManager {
             let guard = dev_arc.lock().map_err(|_| "Device mutex poisoned")?;
             guard
                 .write(&packet)
-                .map_err(|e| format!("Erro em hid write: {e}"))?;
+                .map_err(|e| {
+                    let err = format!("Erro em hid write: {e}");
+                    debug_log(&format!("[send_report] ERR: {err}"));
+                    err
+                })?;
         }
 
         self.maybe_record_packet("output", report_id, data_b64, &info);
@@ -300,7 +326,11 @@ impl HidManager {
             let guard = dev_arc.lock().map_err(|_| "Device mutex poisoned")?;
             guard
                 .send_feature_report(&packet)
-                .map_err(|e| format!("Erro em send_feature_report: {e}"))?;
+                .map_err(|e| {
+                    let err = format!("Erro em send_feature_report: {e}");
+                    debug_log(&format!("[send_feature] ERR: {err}"));
+                    err
+                })?;
         }
 
         self.maybe_record_packet("feature", report_id, data_b64, &info);

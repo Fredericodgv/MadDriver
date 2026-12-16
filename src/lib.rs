@@ -3,7 +3,7 @@ mod profile_manager;
 mod shortcuts;
 mod tray;
 
-use hid_manager::{HidDeviceFilter, HidDeviceInfoDto, HidManager};
+use hid_manager::{HidDeviceFilter, HidDeviceInfoDto, HidInputReportEvent, HidManager};
 use profile_manager::{ProfileEntry, ProfileManager};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -30,6 +30,11 @@ struct ProfileChangedPayload {
 // --- Tauri IPC Commands (WebHID Shim -> Rust hidapi) ---
 
 #[tauri::command]
+fn js_debug_log(msg: String) {
+    hid_manager::debug_log(&format!("[JS] {msg}"));
+}
+
+#[tauri::command]
 fn hid_get_devices(
     state: State<'_, AppState>,
     filters: Option<Vec<HidDeviceFilter>>,
@@ -46,8 +51,12 @@ fn hid_request_device(
 }
 
 #[tauri::command]
-fn hid_open(app: AppHandle, state: State<'_, AppState>, device_id: String) -> Result<(), String> {
-    state.hid.open_device(app, device_id)
+fn hid_open(
+    state: State<'_, AppState>,
+    device_id: String,
+    on_report: tauri::ipc::Channel<HidInputReportEvent>,
+) -> Result<(), String> {
+    state.hid.open_device(device_id, on_report)
 }
 
 #[tauri::command]
@@ -310,6 +319,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            js_debug_log,
             hid_get_devices,
             hid_request_device,
             hid_open,

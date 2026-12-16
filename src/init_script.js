@@ -10,8 +10,20 @@
   if (window.__mad68TauriInit) return;
   window.__mad68TauriInit = true;
 
-  const LOG = (...a) => console.log('[MAD68 Rust]', ...a);
-  const WARN = (...a) => console.warn('[MAD68 Rust]', ...a);
+  const LOG = (...a) => {
+    console.log('[MAD68 Rust]', ...a);
+    invoke('js_debug_log', { msg: a.map(String).join(' ') }).catch(() => {});
+  };
+  const WARN = (...a) => {
+    console.warn('[MAD68 Rust]', ...a);
+    invoke('js_debug_log', { msg: 'WARN: ' + a.map(String).join(' ') }).catch(() => {});
+  };
+  window.addEventListener('error', (e) => {
+    invoke('js_debug_log', { msg: 'UNCAUGHT: ' + (e.message || e) }).catch(() => {});
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    invoke('js_debug_log', { msg: 'UNHANDLED_REJ: ' + (e.reason && e.reason.stack ? e.reason.stack : String(e.reason)) }).catch(() => {});
+  });
 
   function getTauri() {
     return window.__TAURI__;
@@ -146,7 +158,15 @@
     }
 
     async open() {
-      await invoke('hid_open', { deviceId: this._deviceId });
+      const tauri = getTauri();
+      const onReport = new tauri.core.Channel();
+      onReport.onmessage = (payload) => {
+        if (!payload) return;
+        const bytes = base64ToUint8Array(payload.dataB64 || '');
+        this._dispatchInputReport(payload.reportId || 0, bytes);
+      };
+      this._channel = onReport;
+      await invoke('hid_open', { deviceId: this._deviceId, onReport });
       this.opened = true;
     }
 
@@ -215,11 +235,14 @@
       const filtered = dtos.filter(
         (d) => d.vendorId === 0x373b || d.usagePage >= 0xff00
       );
+      LOG('getDevices ->', filtered.map(d => `${d.vendorId.toString(16)}:${d.productId.toString(16)} up=${d.usagePage.toString(16)} u=${d.usage.toString(16)}`).join(', '));
       return filtered.map(wrapDeviceDto);
     },
     async requestDevice(options) {
       const filters = (options && Array.isArray(options.filters)) ? options.filters : [];
+      LOG('requestDevice filters=', JSON.stringify(filters));
       const dtos = await invoke('hid_request_device', { filters });
+      LOG('requestDevice ->', dtos.map(d => `${d.vendorId.toString(16)}:${d.productId.toString(16)} up=${d.usagePage.toString(16)} u=${d.usage.toString(16)}`).join(', '));
       return dtos.map(wrapDeviceDto);
     },
   };
@@ -235,24 +258,7 @@
     WARN('Não foi possível sobrescrever navigator.hid:', e);
   }
 
-  // Subscribe to Rust HID input reports
-  function setupHidInputListener() {
-    const tauri = getTauri();
-    if (!tauri || !tauri.event || !tauri.event.listen) {
-      setTimeout(setupHidInputListener, 100);
-      return;
-    }
-    tauri.event.listen('hid-input-report', (ev) => {
-      const payload = ev && ev.payload;
-      if (!payload || !payload.deviceId) return;
-      const dev = deviceCache.get(payload.deviceId);
-      if (dev) {
-        const bytes = base64ToUint8Array(payload.dataB64 || '');
-        dev._dispatchInputReport(payload.reportId || 0, bytes);
-      }
-    });
-  }
-  setupHidInputListener();
+  // HID input reports are delivered directly per-device via Tauri Channel in open().
 
   // =========================================================================
   // 2. Offline Firmware / CDN Interceptor (fetch + XMLHttpRequest)
