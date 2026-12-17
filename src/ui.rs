@@ -181,13 +181,18 @@ pub struct Mad68App {
     rx: Receiver<WorkerMsg>,
     tx: Sender<WorkerMsg>,
     should_quit: Arc<AtomicBool>,
+    show_requested: Arc<AtomicBool>,
     start_hidden_pending: bool,
     autostart_enabled: bool,
     last_reconnect_try: std::time::Instant,
 }
 
 impl Mad68App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        start_hidden: bool,
+        show_requested: Arc<AtomicBool>,
+    ) -> Self {
         apply_dark_theme(&cc.egui_ctx);
 
         let profiles_store = ProfileStore::new();
@@ -238,6 +243,7 @@ impl Mad68App {
             rx,
             tx,
             should_quit,
+            show_requested,
             start_hidden_pending: start_hidden,
             autostart_enabled: tray::is_autostart_enabled(),
             last_reconnect_try: std::time::Instant::now(),
@@ -334,6 +340,11 @@ impl Mad68App {
     }
 
     fn poll_system_events(&mut self, ctx: &egui::Context) {
+        if self.show_requested.swap(false, Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+
         // 1. Worker messages
         while let Ok(msg) = self.rx.try_recv() {
             self.busy = false;
