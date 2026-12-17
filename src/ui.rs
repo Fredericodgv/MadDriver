@@ -1446,7 +1446,7 @@ impl eframe::App for Mad68App {
                                 );
                                 ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new("O arquivo .mad-keyboard-config será removido permanentemente.")
+                                    RichText::new("Remove o perfil do app (seu arquivo original de backup não será apagado).")
                                         .size(12.0)
                                         .color(Color32::from_rgb(148, 163, 184)),
                                 );

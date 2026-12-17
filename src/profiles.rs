@@ -41,8 +41,12 @@ impl ProfileStore {
             .join("mad68-driver");
         let _ = fs::create_dir_all(&app_data);
 
-        let profiles_dir = resolve_profiles_dir(&app_data);
+        let profiles_dir = app_data.join("profiles");
+        let first_init = !profiles_dir.exists();
         let _ = fs::create_dir_all(&profiles_dir);
+        if first_init {
+            seed_initial_profiles(&profiles_dir);
+        }
         let order_file = app_data.join("profiles-order.json");
 
         let order = fs::read_to_string(&order_file)
@@ -444,28 +448,35 @@ pub fn update_mad_config_file(path: &Path, snap: &KeyboardSnapshot) -> Result<()
     Ok(())
 }
 
-fn resolve_profiles_dir(app_data: &Path) -> PathBuf {
+fn seed_initial_profiles(dest_dir: &Path) {
+    let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let p = dir.join("profiles");
-            if p.exists() {
-                return p;
-            }
+            candidates.push(dir.join("profiles"));
             if let Some(parent) = dir.parent() {
-                let p2 = parent.join("profiles");
-                if p2.exists() {
-                    return p2;
-                }
+                candidates.push(parent.join("profiles"));
             }
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let p = cwd.join("profiles");
-        if p.exists() {
-            return p;
+        candidates.push(cwd.join("profiles"));
+    }
+
+    for src_dir in candidates {
+        if src_dir.exists() && src_dir != dest_dir {
+            if let Ok(entries) = fs::read_dir(&src_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("mad-keyboard-config") {
+                        if let Some(name) = p.file_name() {
+                            let _ = fs::copy(&p, dest_dir.join(name));
+                        }
+                    }
+                }
+            }
+            break;
         }
     }
-    app_data.join("profiles")
 }
 
 fn strip_numeric_prefix(name: &str) -> String {
