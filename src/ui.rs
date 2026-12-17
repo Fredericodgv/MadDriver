@@ -159,6 +159,7 @@ pub struct Mad68App {
     tab: Tab,
     connected: bool,
     busy: bool,
+    busy_label: String,
     status_text: String,
     status_is_error: bool,
     snapshot: KeyboardSnapshot,
@@ -214,6 +215,7 @@ impl Mad68App {
             tab: Tab::Performance,
             connected: false,
             busy: false,
+            busy_label: String::new(),
             status_text: "Conectando ao MAD68...".to_string(),
             status_is_error: false,
             snapshot: KeyboardSnapshot::default(),
@@ -248,6 +250,7 @@ impl Mad68App {
             return;
         }
         self.busy = true;
+        self.busy_label = "Lendo dados do MAD68...".to_string();
         self.status_text = "Lendo dados do MAD68 via HID...".to_string();
         self.status_is_error = false;
         let tx = self.tx.clone();
@@ -258,6 +261,9 @@ impl Mad68App {
     }
 
     fn trigger_apply_profile(&mut self, profile_name: String) {
+        if self.busy {
+            return;
+        }
         let data_res = {
             let mut store = self.profiles.lock().unwrap();
             store.current = Some(profile_name.clone());
@@ -292,6 +298,7 @@ impl Mad68App {
         }
 
         self.busy = true;
+        self.busy_label = format!("Aplicando perfil '{profile_name}'...");
         self.status_text = format!("Aplicando perfil '{profile_name}' via HID...");
         self.status_is_error = false;
         let tx = self.tx.clone();
@@ -328,6 +335,7 @@ impl Mad68App {
         // 1. Worker messages
         while let Ok(msg) = self.rx.try_recv() {
             self.busy = false;
+            self.busy_label.clear();
             match msg {
                 WorkerMsg::SnapshotLoaded(Ok(snap)) => {
                     self.connected = true;
@@ -484,7 +492,8 @@ impl Mad68App {
                                 );
                             }
 
-                            let btn = ui.add(
+                            let btn = ui.add_enabled(
+                                !self.busy,
                                 egui::Button::new(
                                     RichText::new(&item.name)
                                         .size(13.0)
@@ -498,16 +507,18 @@ impl Mad68App {
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let down_btn = ui.add_enabled(
-                                    idx + 1 < total,
-                                    egui::Button::new(RichText::new("▼").size(10.0)).min_size(Vec2::new(20.0, 20.0)),
+                                    !self.busy && idx + 1 < total,
+                                    egui::Button::new(RichText::new("↓").size(12.0).strong())
+                                        .min_size(Vec2::new(22.0, 22.0)),
                                 );
                                 if down_btn.on_hover_text("Mover para baixo").clicked() {
                                     move_req = Some((idx, 1));
                                 }
 
                                 let up_btn = ui.add_enabled(
-                                    idx > 0,
-                                    egui::Button::new(RichText::new("▲").size(10.0)).min_size(Vec2::new(20.0, 20.0)),
+                                    !self.busy && idx > 0,
+                                    egui::Button::new(RichText::new("↑").size(12.0).strong())
+                                        .min_size(Vec2::new(22.0, 22.0)),
                                 );
                                 if up_btn.on_hover_text("Mover para cima").clicked() {
                                     move_req = Some((idx, -1));
@@ -535,12 +546,12 @@ impl Mad68App {
             egui::Layout::bottom_up(egui::Align::Center).with_cross_justify(true),
             |ui| {
             ui.add_space(6.0);
-            if ui.button("📂 Abrir Pasta de Perfis").clicked() {
+            if ui.button("Abrir Pasta de Perfis").clicked() {
                 let dir = self.profiles.lock().unwrap().profiles_dir();
                 open_folder_in_explorer(&dir);
             }
             ui.add_space(4.0);
-            if ui.button("➕ Importar .mad-keyboard-config").clicked() {
+            if ui.button("+ Importar .mad-keyboard-config").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_title("Importar Perfil MAD68")
                     .add_filter("MAD68 Config", &["mad-keyboard-config"])
@@ -649,7 +660,7 @@ impl Mad68App {
                             let resp = ui.add(btn);
                             if has_socd {
                                 resp.on_hover_text(
-                                    "Tecla com SOCD ativo — configure o ponto de atuação na aba 🎯 SOCD",
+                                    "Tecla com SOCD ativo — configure o ponto de atuação na aba SOCD",
                                 );
                             } else if resp.clicked() {
                                 if ctrl_held {
@@ -718,7 +729,7 @@ impl Mad68App {
 
                     let apply_btn = cols[1].add_enabled(
                         !self.busy,
-                        egui::Button::new(RichText::new("⚡ Aplicar no Teclado").strong().color(Color32::WHITE))
+                        egui::Button::new(RichText::new("Aplicar no Teclado").strong().color(Color32::WHITE))
                             .fill(Color32::from_rgb(37, 99, 235))
                             .min_size(Vec2::new(190.0, 32.0)),
                     );
@@ -749,6 +760,7 @@ impl Mad68App {
                         let keys = self.snapshot.keys.clone();
                         let db = self.snapshot.deadband;
                         self.busy = true;
+                        self.busy_label = "Gravando performance no MAD68...".to_string();
                         self.status_text = "Gravando performance no MAD68...".to_string();
                         self.status_is_error = false;
                         let tx = self.tx.clone();
@@ -809,6 +821,7 @@ impl Mad68App {
         let pairs = self.snapshot.socd.clone();
         let apcs: Vec<f32> = self.snapshot.keys.iter().map(|k| k.apc).collect();
         self.busy = true;
+        self.busy_label = "Gravando SOCD no MAD68...".to_string();
         self.status_text = "Gravando SOCD no MAD68...".to_string();
         self.status_is_error = false;
         let tx = self.tx.clone();
@@ -854,7 +867,7 @@ impl Mad68App {
             if ui
                 .add_enabled(
                     !self.busy,
-                    egui::Button::new("⚡ Preset A + D (Snap Tap)")
+                    egui::Button::new("Preset A + D (Snap Tap)")
                         .fill(Color32::from_rgb(37, 99, 235)),
                 )
                 .clicked()
@@ -863,14 +876,14 @@ impl Mad68App {
                 self.apply_socd_and_save();
             }
             if ui
-                .add_enabled(!self.busy, egui::Button::new("⚡ Preset W + S"))
+                .add_enabled(!self.busy, egui::Button::new("Preset W + S"))
                 .clicked()
             {
                 self.upsert_socd_pair((1, 2), (2, 2), 2);
                 self.apply_socd_and_save();
             }
             if ui
-                .add_enabled(!self.busy, egui::Button::new("🗑 Limpar Todos"))
+                .add_enabled(!self.busy, egui::Button::new("Limpar Todos"))
                 .clicked()
             {
                 for (i, p) in self.snapshot.socd.iter_mut().enumerate() {
@@ -935,7 +948,7 @@ impl Mad68App {
                                             self.socd_rt_sw = p.rt_sw != 0;
                                         }
                                         if ui
-                                            .add_enabled(!self.busy, egui::Button::new("✖").frame(false))
+                                            .add_enabled(!self.busy, egui::Button::new(" X ").frame(false))
                                             .clicked()
                                         {
                                             remove_slot = Some(idx);
@@ -994,7 +1007,7 @@ impl Mad68App {
             if ui
                 .add_enabled(
                     !self.busy && self.socd_key1 != self.socd_key2,
-                    egui::Button::new(RichText::new("🎯 Salvar Par SOCD").strong().color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Salvar Par SOCD").strong().color(Color32::WHITE))
                         .fill(Color32::from_rgb(22, 163, 74)),
                 )
                 .clicked()
@@ -1151,7 +1164,7 @@ impl Mad68App {
                 if ui
                     .add_enabled(
                         !self.busy,
-                        egui::Button::new(RichText::new("🌈 Aplicar RGB").strong().color(Color32::WHITE))
+                        egui::Button::new(RichText::new("Aplicar RGB").strong().color(Color32::WHITE))
                             .fill(Color32::from_rgb(37, 99, 235))
                             .min_size(Vec2::new(160.0, 32.0)),
                     )
@@ -1160,6 +1173,7 @@ impl Mad68App {
                     let saved_name = self.save_current_profile_silently();
                     let light = self.snapshot.light.clone();
                     self.busy = true;
+                    self.busy_label = "Aplicando RGB no MAD68...".to_string();
                     self.status_text = "Aplicando RGB...".to_string();
                     let tx = self.tx.clone();
                     thread::spawn(move || {
@@ -1206,6 +1220,7 @@ impl Mad68App {
                     let saved_name = self.save_current_profile_silently();
                     let feat = self.snapshot.feature.clone();
                     self.busy = true;
+                    self.busy_label = "Salvando recursos no MAD68...".to_string();
                     let tx = self.tx.clone();
                     thread::spawn(move || {
                         let res = Mad68Device::connect().and_then(|dev| dev.set_feature(&feat));
@@ -1294,13 +1309,13 @@ impl eframe::App for Mad68App {
                     );
                     ui.add_space(16.0);
 
-                    ui.selectable_value(&mut self.tab, Tab::Performance, "⚡ Performance");
-                    ui.selectable_value(&mut self.tab, Tab::Socd, "🎯 SOCD");
-                    ui.selectable_value(&mut self.tab, Tab::Lighting, "🌈 Iluminação");
-                    ui.selectable_value(&mut self.tab, Tab::Settings, "⚙ Configurações");
+                    ui.selectable_value(&mut self.tab, Tab::Performance, "Performance");
+                    ui.selectable_value(&mut self.tab, Tab::Socd, "SOCD");
+                    ui.selectable_value(&mut self.tab, Tab::Lighting, "Iluminação");
+                    ui.selectable_value(&mut self.tab, Tab::Settings, "Configurações");
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(!self.busy, egui::Button::new("🔄 Reconectar")).clicked() {
+                        if ui.add_enabled(!self.busy, egui::Button::new("Reconectar")).clicked() {
                             self.trigger_refresh_keyboard();
                         }
                         let (dot_color, conn_txt) = if self.connected {
@@ -1360,6 +1375,47 @@ impl eframe::App for Mad68App {
                     Tab::Settings => self.render_settings_tab(ui),
                 }
             });
+
+        // Blocking modal overlay while transferring HID data (prevents double profile switches)
+        if self.busy {
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("busy_backdrop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    let (rect, _resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+                    ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+                });
+
+            egui::Area::new(egui::Id::new("busy_modal"))
+                .order(egui::Order::Tooltip)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(22, 27, 36))
+                        .stroke(Stroke::new(1.5, Color32::from_rgb(59, 130, 246)))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin::symmetric(28, 20))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.add(egui::Spinner::new().size(32.0).color(Color32::from_rgb(59, 130, 246)));
+                                ui.add_space(10.0);
+                                let msg = if self.busy_label.is_empty() {
+                                    "Sincronizando com o MAD68..."
+                                } else {
+                                    self.busy_label.as_str()
+                                };
+                                ui.label(RichText::new(msg).size(15.0).strong().color(Color32::WHITE));
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new("Aguarde a conclusão antes de trocar de perfil novamente.")
+                                        .size(12.0)
+                                        .color(Color32::from_rgb(148, 163, 184)),
+                                );
+                            });
+                        });
+                });
+        }
     }
 }
 
