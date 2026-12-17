@@ -171,6 +171,8 @@ pub struct Mad68App {
     socd_key1: (u8, u8),
     socd_key2: (u8, u8),
     socd_mode: u8,
+    socd_apc_mm: f32,
+    socd_rt_sw: bool,
     profiles: Arc<Mutex<ProfileStore>>,
     tray: Option<TrayIcon>,
     hotkeys: HotkeyController,
@@ -224,6 +226,8 @@ impl Mad68App {
             socd_key1: (2, 1), // A
             socd_key2: (2, 3), // D
             socd_mode: 2,      // Last Input Priority (Snap Tap)
+            socd_apc_mm: 0.10,
+            socd_rt_sw: true,
             profiles,
             tray: tray_icon,
             hotkeys,
@@ -564,12 +568,16 @@ impl Mad68App {
             ui.label(RichText::new("Layout MAD68 (68%)").size(15.0).strong());
             ui.add_space(12.0);
             if ui.button("Selecionar Todas").clicked() {
-                self.selected_keys = (0..TOTAL_KEYS).collect();
+                self.selected_keys = (0..TOTAL_KEYS)
+                    .filter(|&idx| !self.is_socd_key(idx / COLS, idx % COLS))
+                    .collect();
             }
             if ui.button("WASD").clicked() {
                 self.selected_keys.clear();
                 for &(r, c) in &[(1, 2), (2, 1), (2, 2), (2, 3)] {
-                    self.selected_keys.insert(r * COLS + c);
+                    if !self.is_socd_key(r, c) {
+                        self.selected_keys.insert(r * COLS + c);
+                    }
                 }
             }
             if ui.button("Limpar Seleção").clicked() {
@@ -601,18 +609,23 @@ impl Mad68App {
                         for cap in *row {
                             let idx = cap.row * COLS + cap.col;
                             let perf = self.snapshot.keys.get(idx).copied().unwrap_or_default();
-                            let selected = self.selected_keys.contains(&idx);
+                            let has_socd = self.is_socd_key(cap.row, cap.col);
+                            let selected = !has_socd && self.selected_keys.contains(&idx);
                             let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
                             let h = 44.0;
 
-                            let fill = if selected {
+                            let fill = if has_socd {
+                                Color32::from_rgb(107, 33, 168)
+                            } else if selected {
                                 Color32::from_rgb(37, 99, 235)
                             } else if perf.rt_on {
                                 Color32::from_rgb(18, 56, 78)
                             } else {
                                 Color32::from_rgb(30, 36, 48)
                             };
-                            let stroke = if selected {
+                            let stroke = if has_socd {
+                                Stroke::new(1.5, Color32::from_rgb(192, 132, 252))
+                            } else if selected {
                                 Stroke::new(1.5, Color32::from_rgb(147, 197, 253))
                             } else if perf.rt_on {
                                 Stroke::new(1.0, Color32::from_rgb(14, 165, 233))
@@ -620,7 +633,11 @@ impl Mad68App {
                                 Stroke::new(1.0, Color32::from_rgb(55, 65, 81))
                             };
 
-                            let label = format!("{}\n{:.2}", cap.label, perf.apc);
+                            let label = if has_socd {
+                                format!("{}\nSOCD", cap.label)
+                            } else {
+                                format!("{}\n{:.2}", cap.label, perf.apc)
+                            };
                             let btn = egui::Button::new(
                                 RichText::new(label).size(10.5).color(Color32::WHITE),
                             )
@@ -629,7 +646,12 @@ impl Mad68App {
                             .corner_radius(CornerRadius::same(6))
                             .min_size(Vec2::new(w, h));
 
-                            if ui.add(btn).clicked() {
+                            let resp = ui.add(btn);
+                            if has_socd {
+                                resp.on_hover_text(
+                                    "Tecla com SOCD ativo — configure o ponto de atuação na aba 🎯 SOCD",
+                                );
+                            } else if resp.clicked() {
                                 if ctrl_held {
                                     if !self.selected_keys.remove(&idx) {
                                         self.selected_keys.insert(idx);
@@ -703,9 +725,15 @@ impl Mad68App {
 
                     if apply_btn.clicked() {
                         let targets: Vec<usize> = if self.selected_keys.is_empty() {
-                            (0..TOTAL_KEYS).collect()
+                            (0..TOTAL_KEYS)
+                                .filter(|&idx| !self.is_socd_key(idx / COLS, idx % COLS))
+                                .collect()
                         } else {
-                            self.selected_keys.iter().copied().collect()
+                            self.selected_keys
+                                .iter()
+                                .copied()
+                                .filter(|&idx| !self.is_socd_key(idx / COLS, idx % COLS))
+                                .collect()
                         };
                         for idx in targets {
                             if let Some(k) = self.snapshot.keys.get_mut(idx) {
@@ -749,20 +777,44 @@ impl Mad68App {
             });
     }
 
+    fn is_socd_key(&self, row: usize, col: usize) -> bool {
+        let pos = (row as u8, col as u8);
+        self.snapshot.socd.iter().any(|p| {
+            p.mode != 0 && ((p.key1_row, p.key1_col) == pos || (p.key2_row, p.key2_col) == pos)
+        })
+    }
+
     fn save_current_profile_silently(&self) -> Option<String> {
         let store = self.profiles.lock().unwrap();
         store.save_snapshot_to_current(&self.snapshot).ok()
     }
 
     fn apply_socd_and_save(&mut self) {
+        // Keep key APCs in sync with SOCD pair actuation points
+        for p in &self.snapshot.socd {
+            if p.mode != 0 {
+                let apc_mm = (p.rs_apc_lv as f32 * 0.01).clamp(0.10, 4.00);
+                for &(r, c) in &[(p.key1_row, p.key1_col), (p.key2_row, p.key2_col)] {
+                    let idx = (r as usize) * COLS + (c as usize);
+                    if let Some(k) = self.snapshot.keys.get_mut(idx) {
+                        k.apc = apc_mm;
+                        k.rt_on = p.rt_sw != 0;
+                    }
+                    self.selected_keys.remove(&idx);
+                }
+            }
+        }
+
         let saved_name = self.save_current_profile_silently();
         let pairs = self.snapshot.socd.clone();
+        let apcs: Vec<f32> = self.snapshot.keys.iter().map(|k| k.apc).collect();
         self.busy = true;
         self.status_text = "Gravando SOCD no MAD68...".to_string();
         self.status_is_error = false;
         let tx = self.tx.clone();
         thread::spawn(move || {
             let res = Mad68Device::connect().and_then(|dev| {
+                dev.set_tog_th_all_v2(&apcs)?;
                 for p in &pairs {
                     dev.set_socd_slot(p)?;
                 }
@@ -865,12 +917,23 @@ impl Mad68App {
                                 .inner_margin(egui::Margin::symmetric(8, 4))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(format!("{k1} ↔ {k2}  ({m})"))
-                                                .size(12.0)
-                                                .strong()
-                                                .color(Color32::WHITE),
+                                        let apc_mm = (p.rs_apc_lv as f32 * 0.01).clamp(0.10, 4.00);
+                                        let pill = ui.add(
+                                            egui::Button::new(
+                                                RichText::new(format!("{k1} ↔ {k2}  ({m} | {apc_mm:.2}mm)"))
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .frame(false),
                                         );
+                                        if pill.on_hover_text("Clique para editar este par").clicked() {
+                                            self.socd_key1 = (p.key1_row, p.key1_col);
+                                            self.socd_key2 = (p.key2_row, p.key2_col);
+                                            self.socd_mode = p.mode;
+                                            self.socd_apc_mm = apc_mm;
+                                            self.socd_rt_sw = p.rt_sw != 0;
+                                        }
                                         if ui
                                             .add_enabled(!self.busy, egui::Button::new("✖").frame(false))
                                             .clicked()
@@ -931,7 +994,7 @@ impl Mad68App {
             if ui
                 .add_enabled(
                     !self.busy && self.socd_key1 != self.socd_key2,
-                    egui::Button::new(RichText::new("🎯 Adicionar & Salvar").strong().color(Color32::WHITE))
+                    egui::Button::new(RichText::new("🎯 Salvar Par SOCD").strong().color(Color32::WHITE))
                         .fill(Color32::from_rgb(22, 163, 74)),
                 )
                 .clicked()
@@ -939,6 +1002,17 @@ impl Mad68App {
                 self.upsert_socd_pair(self.socd_key1, self.socd_key2, self.socd_mode);
                 self.apply_socd_and_save();
             }
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Slider::new(&mut self.socd_apc_mm, 0.10..=4.00)
+                    .step_by(0.02)
+                    .text("Ponto de Atuação SOCD (mm)"),
+            );
+            ui.add_space(12.0);
+            ui.checkbox(&mut self.socd_rt_sw, "Rapid Trigger nas teclas SOCD");
         });
 
         ui.add_space(6.0);
@@ -999,6 +1073,8 @@ impl Mad68App {
     }
 
     fn upsert_socd_pair(&mut self, k1: (u8, u8), k2: (u8, u8), mode: u8) {
+        let apc_lv = (self.socd_apc_mm.clamp(0.10, 4.00) * 100.0).round() as u16;
+        let rt_sw = u8::from(self.socd_rt_sw);
         // Update existing pair if same keys already configured
         if let Some(existing) = self.snapshot.socd.iter_mut().find(|p| {
             p.mode != 0
@@ -1010,8 +1086,8 @@ impl Mad68App {
             existing.key1_col = k1.1;
             existing.key2_row = k2.0;
             existing.key2_col = k2.1;
-            existing.rs_apc_lv = 10;
-            existing.rt_sw = 1;
+            existing.rs_apc_lv = apc_lv;
+            existing.rt_sw = rt_sw;
             return;
         }
         // Otherwise use first empty slot
@@ -1021,8 +1097,8 @@ impl Mad68App {
             empty.key1_col = k1.1;
             empty.key2_row = k2.0;
             empty.key2_col = k2.1;
-            empty.rs_apc_lv = 10;
-            empty.rt_sw = 1;
+            empty.rs_apc_lv = apc_lv;
+            empty.rt_sw = rt_sw;
             empty.gapc_sw = 0;
             empty.layer = 0;
         }
