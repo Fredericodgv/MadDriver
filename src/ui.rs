@@ -174,6 +174,7 @@ pub struct Mad68App {
     socd_mode: u8,
     socd_apc_mm: f32,
     socd_rt_sw: bool,
+    confirm_delete_profile: Option<String>,
     profiles: Arc<Mutex<ProfileStore>>,
     tray: Option<TrayIcon>,
     hotkeys: HotkeyController,
@@ -230,6 +231,7 @@ impl Mad68App {
             socd_mode: 2,      // Last Input Priority (Snap Tap)
             socd_apc_mm: 0.10,
             socd_rt_sw: true,
+            confirm_delete_profile: None,
             profiles,
             tray: tray_icon,
             hotkeys,
@@ -457,6 +459,7 @@ impl Mad68App {
 
         let mut move_req: Option<(usize, isize)> = None;
         let mut apply_req: Option<String> = None;
+        let mut delete_req: Option<String> = None;
 
         egui::ScrollArea::vertical().id_salt("profiles_scroll").show(ui, |ui| {
             let total = list.len();
@@ -486,7 +489,7 @@ impl Mad68App {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
 
                     // Full-width clickable profile button with hover highlight
-                    let btn_width = (ui.available_width() - 52.0).max(80.0);
+                    let btn_width = (ui.available_width() - 78.0).max(80.0);
                     let label_text = if idx < 9 {
                         format!("#{}  {}", idx + 1, item.name)
                     } else {
@@ -542,6 +545,12 @@ impl Mad68App {
                     {
                         move_req = Some((idx, 1));
                     }
+                    if paint_delete_button(ui, !self.busy)
+                        .on_hover_text("Deletar perfil")
+                        .clicked()
+                    {
+                        delete_req = Some(item.name.clone());
+                    }
                 });
                 ui.add_space(5.0);
             }
@@ -557,6 +566,9 @@ impl Mad68App {
         }
         if let Some(name) = apply_req {
             self.trigger_apply_profile(name);
+        }
+        if let Some(name) = delete_req {
+            self.confirm_delete_profile = Some(name);
         }
 
         ui.with_layout(
@@ -1366,7 +1378,7 @@ impl eframe::App for Mad68App {
 
         // Left Sidebar (Profiles + Reordering)
         egui::SidePanel::left("profiles_panel")
-            .exact_width(235.0)
+            .exact_width(260.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -1392,6 +1404,79 @@ impl eframe::App for Mad68App {
                     Tab::Settings => self.render_settings_tab(ui),
                 }
             });
+
+        // Confirmation modal for deleting a profile
+        if let Some(target_name) = self.confirm_delete_profile.clone() {
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("delete_backdrop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+                    ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+                });
+
+            egui::Area::new(egui::Id::new("delete_modal"))
+                .order(egui::Order::Tooltip)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(22, 27, 36))
+                        .stroke(Stroke::new(1.5, Color32::from_rgb(239, 68, 68)))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin::symmetric(24, 18))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Deletar perfil '{target_name}'?"))
+                                        .size(15.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new("O arquivo .mad-keyboard-config será removido permanentemente.")
+                                        .size(12.0)
+                                        .color(Color32::from_rgb(148, 163, 184)),
+                                );
+                                ui.add_space(14.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(egui::Button::new("Cancelar").min_size(Vec2::new(100.0, 30.0)))
+                                        .clicked()
+                                    {
+                                        self.confirm_delete_profile = None;
+                                    }
+                                    ui.add_space(8.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Deletar").strong().color(Color32::WHITE),
+                                            )
+                                            .fill(Color32::from_rgb(220, 38, 38))
+                                            .min_size(Vec2::new(100.0, 30.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        let res = self.profiles.lock().unwrap().delete_profile(&target_name);
+                                        self.confirm_delete_profile = None;
+                                        match res {
+                                            Ok(()) => {
+                                                self.refresh_tray();
+                                                self.status_text = format!("Perfil '{target_name}' deletado.");
+                                                self.status_is_error = false;
+                                            }
+                                            Err(e) => {
+                                                self.status_text = e;
+                                                self.status_is_error = true;
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                });
+        }
 
         // Blocking modal overlay while transferring HID data (prevents double profile switches)
         if self.busy {
@@ -1485,6 +1570,56 @@ fn paint_arrow_button(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Respo
     };
     ui.painter()
         .add(egui::Shape::convex_polygon(pts, tri_color, Stroke::NONE));
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn paint_delete_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    let size = Vec2::new(22.0, 34.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = enabled && resp.hovered();
+
+    let bg = if hovered {
+        Color32::from_rgb(220, 38, 38)
+    } else if enabled {
+        Color32::from_rgb(30, 36, 48)
+    } else {
+        Color32::from_rgb(22, 26, 35)
+    };
+    let x_color = if hovered {
+        Color32::WHITE
+    } else if enabled {
+        Color32::from_rgb(248, 113, 113)
+    } else {
+        Color32::from_rgb(80, 90, 110)
+    };
+
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        bg,
+        Stroke::new(1.0, Color32::from_rgb(45, 52, 68)),
+        egui::StrokeKind::Inside,
+    );
+
+    let c = rect.center();
+    let d = 3.8;
+    ui.painter().line_segment(
+        [egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)],
+        Stroke::new(1.6, x_color),
+    );
+    ui.painter().line_segment(
+        [egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)],
+        Stroke::new(1.6, x_color),
+    );
 
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

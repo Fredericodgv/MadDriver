@@ -162,6 +162,30 @@ impl ProfileStore {
         Ok(strip_numeric_prefix(stem))
     }
 
+    pub fn delete_profile(&mut self, name: &str) -> Result<(), String> {
+        let key = name.to_lowercase();
+        let item = self
+            .profiles
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| format!("Perfil '{name}' não encontrado"))?;
+
+        fs::remove_file(&item.path).map_err(|e| format!("Erro ao deletar arquivo: {e}"))?;
+        self.order.retain(|n| !n.eq_ignore_ascii_case(&item.name));
+        self.save_order();
+        self.reload();
+
+        if self
+            .current
+            .as_deref()
+            .map(|c| c.eq_ignore_ascii_case(&item.name))
+            .unwrap_or(false)
+        {
+            self.current = self.ordered_list().first().map(|p| p.name.clone());
+        }
+        Ok(())
+    }
+
     pub fn load_profile_data(&self, name: &str) -> Result<MadProfileData, String> {
         let item = self
             .profiles
