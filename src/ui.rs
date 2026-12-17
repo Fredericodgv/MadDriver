@@ -663,7 +663,7 @@ impl Mad68App {
                             let has_socd = self.is_socd_key(cap.row, cap.col);
                             let selected = !has_socd && self.selected_keys.contains(&idx);
                             let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
-                            let h = 44.0;
+                            let h = 52.0;
 
                             let fill = if has_socd {
                                 Color32::from_rgb(107, 33, 168)
@@ -684,37 +684,112 @@ impl Mad68App {
                                 Stroke::new(1.0, Color32::from_rgb(55, 65, 81))
                             };
 
-                            let label = if has_socd {
-                                format!("{}\nSOCD", cap.label)
+                            let sense = if has_socd {
+                                egui::Sense::hover()
                             } else {
-                                format!("{}\n{:.2}", cap.label, perf.apc)
+                                egui::Sense::click()
                             };
-                            let btn = egui::Button::new(
-                                RichText::new(label).size(10.5).color(Color32::WHITE),
-                            )
-                            .fill(fill)
-                            .stroke(stroke)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(w, h));
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), sense);
+                            let hovered = !has_socd && resp.hovered();
+                            let draw_fill = if hovered && !selected {
+                                Color32::from_rgb(45, 55, 72)
+                            } else {
+                                fill
+                            };
 
-                            let resp = ui.add(btn);
+                            ui.painter().rect(
+                                rect,
+                                CornerRadius::same(6),
+                                draw_fill,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+
+                            // Line 1: Key label
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.top() + 11.0),
+                                egui::Align2::CENTER_CENTER,
+                                cap.label,
+                                egui::FontId::proportional(10.5),
+                                Color32::WHITE,
+                            );
+
                             if has_socd {
-                                resp.on_hover_text(
-                                    "Tecla com SOCD ativo — configure o ponto de atuação na aba SOCD",
+                                // SOCD badge + actuation
+                                ui.painter().text(
+                                    egui::pos2(rect.center().x, rect.top() + 27.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "SOCD",
+                                    egui::FontId::proportional(9.5),
+                                    Color32::from_rgb(233, 213, 255),
                                 );
-                            } else if resp.clicked() {
-                                if ctrl_held {
-                                    if !self.selected_keys.remove(&idx) {
+                                ui.painter().text(
+                                    egui::pos2(rect.center().x, rect.bottom() - 9.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("{:.2}", perf.apc),
+                                    egui::FontId::proportional(8.5),
+                                    Color32::from_rgb(216, 180, 254),
+                                );
+                            } else {
+                                // Line 2: Actuation point
+                                ui.painter().text(
+                                    egui::pos2(rect.center().x, rect.top() + 27.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("{:.2}", perf.apc),
+                                    egui::FontId::proportional(9.5),
+                                    Color32::from_rgb(203, 213, 225),
+                                );
+                                // Line 3: Rapid Trigger value (cyan when active)
+                                if perf.rt_on {
+                                    let rt_txt = if (perf.rt_press - perf.rt_release).abs() < 0.005 {
+                                        format!("RT {:.2}", perf.rt_press)
+                                    } else {
+                                        format!("{:.1}/{:.1}", perf.rt_press, perf.rt_release)
+                                    };
+                                    ui.painter().text(
+                                        egui::pos2(rect.center().x, rect.bottom() - 9.0),
+                                        egui::Align2::CENTER_CENTER,
+                                        rt_txt,
+                                        egui::FontId::proportional(8.5),
+                                        Color32::from_rgb(56, 189, 248),
+                                    );
+                                }
+                            }
+
+                            if hovered {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+
+                            if has_socd {
+                                resp.on_hover_text(format!(
+                                    "{} — Tecla com SOCD ativo ({:.2} mm). Configure na aba SOCD.",
+                                    cap.label, perf.apc
+                                ));
+                            } else {
+                                let clicked = resp.clicked();
+                                let tip = if perf.rt_on {
+                                    format!(
+                                        "{} — Atuação: {:.2} mm | RT ON (Press {:.2} / Soltar {:.2} mm)",
+                                        cap.label, perf.apc, perf.rt_press, perf.rt_release
+                                    )
+                                } else {
+                                    format!("{} — Atuação: {:.2} mm | RT OFF", cap.label, perf.apc)
+                                };
+                                resp.on_hover_text(tip);
+                                if clicked {
+                                    if ctrl_held {
+                                        if !self.selected_keys.remove(&idx) {
+                                            self.selected_keys.insert(idx);
+                                        }
+                                    } else {
+                                        self.selected_keys.clear();
                                         self.selected_keys.insert(idx);
                                     }
-                                } else {
-                                    self.selected_keys.clear();
-                                    self.selected_keys.insert(idx);
+                                    self.edit_apc = perf.apc;
+                                    self.edit_rt_on = perf.rt_on;
+                                    self.edit_rt_press = perf.rt_press;
+                                    self.edit_rt_release = perf.rt_release;
                                 }
-                                self.edit_apc = perf.apc;
-                                self.edit_rt_on = perf.rt_on;
-                                self.edit_rt_press = perf.rt_press;
-                                self.edit_rt_release = perf.rt_release;
                             }
                         }
                     });
