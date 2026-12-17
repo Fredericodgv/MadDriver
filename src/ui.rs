@@ -125,7 +125,7 @@ const MAD68_LAYOUT: &[&[KeyCap]] = &[
         KeyCap { label: ".", row: 3, col: 10, width_u: 1.0 },
         KeyCap { label: "/", row: 3, col: 11, width_u: 1.0 },
         KeyCap { label: "RSHIFT", row: 3, col: 12, width_u: 1.75 },
-        KeyCap { label: "↑", row: 3, col: 13, width_u: 1.0 },
+        KeyCap { label: "UP", row: 3, col: 13, width_u: 1.0 },
         KeyCap { label: "PGDN", row: 3, col: 14, width_u: 1.0 },
     ],
     &[
@@ -135,9 +135,9 @@ const MAD68_LAYOUT: &[&[KeyCap]] = &[
         KeyCap { label: "SPACE", row: 4, col: 6, width_u: 6.25 },
         KeyCap { label: "ALT", row: 4, col: 10, width_u: 1.0 },
         KeyCap { label: "FN", row: 4, col: 11, width_u: 1.0 },
-        KeyCap { label: "←", row: 4, col: 12, width_u: 1.0 },
-        KeyCap { label: "↓", row: 4, col: 13, width_u: 1.0 },
-        KeyCap { label: "→", row: 4, col: 14, width_u: 1.0 },
+        KeyCap { label: "LT", row: 4, col: 12, width_u: 1.0 },
+        KeyCap { label: "DN", row: 4, col: 13, width_u: 1.0 },
+        KeyCap { label: "RT", row: 4, col: 14, width_u: 1.0 },
     ],
 ];
 
@@ -471,62 +471,79 @@ impl Mad68App {
                 } else {
                     Color32::from_rgb(28, 33, 44)
                 };
+                let hover_bg = if is_active {
+                    Color32::from_rgb(37, 73, 173)
+                } else {
+                    Color32::from_rgb(42, 50, 66)
+                };
                 let border = if is_active {
                     Color32::from_rgb(59, 130, 246)
                 } else {
                     Color32::from_rgb(45, 52, 68)
                 };
 
-                egui::Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, border))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(8, 7))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if idx < 9 {
-                                ui.label(
-                                    RichText::new(format!("#{}", idx + 1))
-                                        .size(11.0)
-                                        .color(Color32::from_rgb(147, 197, 253)),
-                                );
-                            }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
 
-                            let btn = ui.add_enabled(
-                                !self.busy,
-                                egui::Button::new(
-                                    RichText::new(&item.name)
-                                        .size(13.0)
-                                        .color(Color32::WHITE),
-                                )
-                                .frame(false),
-                            );
-                            if btn.clicked() {
-                                apply_req = Some(item.name.clone());
-                            }
+                    // Full-width clickable profile button with hover highlight
+                    let btn_width = (ui.available_width() - 52.0).max(80.0);
+                    let label_text = if idx < 9 {
+                        format!("#{}  {}", idx + 1, item.name)
+                    } else {
+                        item.name.clone()
+                    };
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let down_btn = ui.add_enabled(
-                                    !self.busy && idx + 1 < total,
-                                    egui::Button::new(RichText::new("↓").size(12.0).strong())
-                                        .min_size(Vec2::new(22.0, 22.0)),
-                                );
-                                if down_btn.on_hover_text("Mover para baixo").clicked() {
-                                    move_req = Some((idx, 1));
-                                }
+                    let (rect, resp) = ui.allocate_exact_size(
+                        Vec2::new(btn_width, 34.0),
+                        if self.busy {
+                            egui::Sense::hover()
+                        } else {
+                            egui::Sense::click()
+                        },
+                    );
+                    let hovered = resp.hovered() && !self.busy;
+                    let fill = if hovered { hover_bg } else { bg };
+                    let stroke_col = if hovered {
+                        Color32::from_rgb(96, 165, 250)
+                    } else {
+                        border
+                    };
+                    ui.painter().rect(
+                        rect,
+                        CornerRadius::same(8),
+                        fill,
+                        Stroke::new(1.0, stroke_col),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 10.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label_text,
+                        egui::FontId::proportional(13.0),
+                        Color32::WHITE,
+                    );
+                    if hovered {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        apply_req = Some(item.name.clone());
+                    }
 
-                                let up_btn = ui.add_enabled(
-                                    !self.busy && idx > 0,
-                                    egui::Button::new(RichText::new("↑").size(12.0).strong())
-                                        .min_size(Vec2::new(22.0, 22.0)),
-                                );
-                                if up_btn.on_hover_text("Mover para cima").clicked() {
-                                    move_req = Some((idx, -1));
-                                }
-                            });
-                        });
-                    });
-                ui.add_space(4.0);
+                    // Vector arrow buttons (Up / Down) — never depend on font glyphs!
+                    if paint_arrow_button(ui, true, !self.busy && idx > 0)
+                        .on_hover_text("Mover para cima")
+                        .clicked()
+                    {
+                        move_req = Some((idx, -1));
+                    }
+                    if paint_arrow_button(ui, false, !self.busy && idx + 1 < total)
+                        .on_hover_text("Mover para baixo")
+                        .clicked()
+                    {
+                        move_req = Some((idx, 1));
+                    }
+                });
+                ui.add_space(5.0);
             }
         });
 
@@ -933,7 +950,7 @@ impl Mad68App {
                                         let apc_mm = (p.rs_apc_lv as f32 * 0.01).clamp(0.10, 4.00);
                                         let pill = ui.add(
                                             egui::Button::new(
-                                                RichText::new(format!("{k1} ↔ {k2}  ({m} | {apc_mm:.2}mm)"))
+                                                RichText::new(format!("{k1} + {k2}  ({m} | {apc_mm:.2}mm)"))
                                                     .size(12.0)
                                                     .strong()
                                                     .color(Color32::WHITE),
@@ -1206,7 +1223,7 @@ impl Mad68App {
                 ui.add_space(8.0);
                 ui.checkbox(&mut self.snapshot.feature.win_lock, "Bloquear tecla Windows (Win Lock)");
                 ui.checkbox(&mut self.snapshot.feature.nkro_switch, "N-Key Rollover (NKRO)");
-                ui.checkbox(&mut self.snapshot.feature.wasd_switch, "Trocar WASD ↔ Setas");
+                ui.checkbox(&mut self.snapshot.feature.wasd_switch, "Trocar WASD / Setas");
                 ui.checkbox(&mut self.snapshot.feature.mac_switch, "Modo macOS");
 
                 ui.add_space(8.0);
@@ -1254,9 +1271,9 @@ impl Mad68App {
                 }
 
                 ui.add_space(8.0);
-                ui.label("• Ctrl + Alt + 1..9  →  Trocar direto para o perfil na posição 1..9");
-                ui.label("• Ctrl + Alt + N     →  Próximo perfil");
-                ui.label("• Ctrl + Alt + P     →  Perfil anterior");
+                ui.label("- Ctrl + Alt + 1..9  ->  Trocar direto para o perfil na posição 1..9");
+                ui.label("- Ctrl + Alt + N     ->  Próximo perfil");
+                ui.label("- Ctrl + Alt + P     ->  Perfil anterior");
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("100% Rust Nativo (egui + hidapi) — Zero WebView2 / Zero Chromium.")
@@ -1417,6 +1434,62 @@ impl eframe::App for Mad68App {
                 });
         }
     }
+}
+
+fn paint_arrow_button(ui: &mut egui::Ui, up: bool, enabled: bool) -> egui::Response {
+    let size = Vec2::new(22.0, 34.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = enabled && resp.hovered();
+
+    let bg = if hovered {
+        Color32::from_rgb(59, 130, 246)
+    } else if enabled {
+        Color32::from_rgb(30, 36, 48)
+    } else {
+        Color32::from_rgb(22, 26, 35)
+    };
+    let tri_color = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(80, 90, 110)
+    };
+
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        bg,
+        Stroke::new(1.0, Color32::from_rgb(45, 52, 68)),
+        egui::StrokeKind::Inside,
+    );
+
+    let c = rect.center();
+    let dx = 4.5;
+    let dy = 3.5;
+    let pts = if up {
+        vec![
+            egui::pos2(c.x, c.y - dy),
+            egui::pos2(c.x - dx, c.y + dy),
+            egui::pos2(c.x + dx, c.y + dy),
+        ]
+    } else {
+        vec![
+            egui::pos2(c.x - dx, c.y - dy),
+            egui::pos2(c.x + dx, c.y - dy),
+            egui::pos2(c.x, c.y + dy),
+        ]
+    };
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, tri_color, Stroke::NONE));
+
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn apply_dark_theme(ctx: &egui::Context) {
