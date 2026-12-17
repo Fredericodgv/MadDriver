@@ -21,7 +21,12 @@ const SUB_DEADBAND: u8 = 0x0B;
 const SUB_BUFFER_TOG_TH: u8 = 0x0D;
 const SUB_BUFFER_RT: u8 = 0x0E;
 const SUB_FEATURE: u8 = 0x11;
+const SUB_RS_SOCD: u8 = 0x20;
 const SUB_LIGHT_INFO: u8 = 0x41;
+
+const SOCD_SUB_GET: u8 = 0x01;
+const SOCD_SUB_SET: u8 = 0x02;
+pub const SOCD_SLOTS: usize = 8;
 
 // Flash ops (Eu)
 const FLASH_NORMAL: u8 = 0x00;
@@ -107,6 +112,80 @@ impl Default for KeyPerf {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SocdPair {
+    pub slot: u8,
+    /// 0=Off, 1=Rappy Snappy, 2=Last Input Priority (SOCD), 3=Key 1 Priority, 4=Key 2 Priority, 5=Neutral
+    pub mode: u8,
+    pub rs_apc_lv: u16,
+    pub gapc_sw: u8,
+    pub rt_sw: u8,
+    pub key1_row: u8,
+    pub key1_col: u8,
+    pub key2_row: u8,
+    pub key2_col: u8,
+    pub layer: u8,
+}
+
+impl SocdPair {
+    pub fn empty(slot: u8) -> Self {
+        Self {
+            slot,
+            mode: 0,
+            rs_apc_lv: 0,
+            gapc_sw: 0,
+            rt_sw: 0,
+            key1_row: 0,
+            key1_col: 0,
+            key2_row: 0,
+            key2_col: 0,
+            layer: 0,
+        }
+    }
+
+    pub fn from_raw(slot: u8, raw: &[u8]) -> Self {
+        if raw.len() < 18 {
+            return Self::empty(slot);
+        }
+        Self {
+            slot,
+            mode: raw[7],
+            rs_apc_lv: u16::from_be_bytes([raw[9], raw[10]]),
+            gapc_sw: raw[11],
+            rt_sw: raw[12],
+            key1_row: raw[13],
+            key1_col: raw[14],
+            key2_row: raw[15],
+            key2_col: raw[16],
+            layer: raw[17],
+        }
+    }
+
+    pub fn to_raw_bytes(&self, cmd: u8, sub_field: u8) -> [u8; 32] {
+        let mut raw = [0u8; 32];
+        raw[0] = cmd;
+        raw[1] = SUB_CUSTOM_ID;
+        raw[2] = SUB_RS_SOCD;
+        raw[5] = sub_field;
+        raw[6] = self.slot;
+        raw[7] = self.mode;
+        raw[8] = self.slot;
+        if self.mode != 0 {
+            let apc = self.rs_apc_lv.to_be_bytes();
+            raw[9] = apc[0];
+            raw[10] = apc[1];
+            raw[11] = self.gapc_sw;
+            raw[12] = self.rt_sw;
+            raw[13] = self.key1_row;
+            raw[14] = self.key1_col;
+            raw[15] = self.key2_row;
+            raw[16] = self.key2_col;
+            raw[17] = self.layer;
+        }
+        raw
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyboardSnapshot {
     pub product_name: String,
@@ -117,6 +196,7 @@ pub struct KeyboardSnapshot {
     pub feature: KeyboardFeature,
     pub deadband: DeadBand,
     pub keys: Vec<KeyPerf>, // length = ROWS * COLS (75)
+    pub socd: Vec<SocdPair>,
 }
 
 impl Default for KeyboardSnapshot {
@@ -129,6 +209,7 @@ impl Default for KeyboardSnapshot {
             feature: KeyboardFeature::default(),
             deadband: DeadBand::default(),
             keys: vec![KeyPerf::default(); TOTAL_KEYS],
+            socd: (0..SOCD_SLOTS as u8).map(SocdPair::empty).collect(),
         }
     }
 }
@@ -420,6 +501,24 @@ impl Mad68Device {
         Ok(())
     }
 
+    pub fn get_socd_slot(&self, slot: u8) -> Result<SocdPair, String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_GET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_RS_SOCD;
+        tx[5] = SOCD_SUB_GET;
+        tx[6] = slot;
+        tx[8] = slot;
+        let rx = self.transfer(&tx)?;
+        Ok(SocdPair::from_raw(slot, &rx))
+    }
+
+    pub fn set_socd_slot(&self, pair: &SocdPair) -> Result<(), String> {
+        let tx = pair.to_raw_bytes(CMD_SET_KB_VALUE, SOCD_SUB_SET);
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
     pub fn read_snapshot(&self) -> Result<KeyboardSnapshot, String> {
         let firmware_version = self.get_protocol_version()?;
         let light = self.get_light_info().unwrap_or_default();
@@ -441,6 +540,11 @@ impl Mad68Device {
             });
         }
 
+        let mut socd = Vec::with_capacity(SOCD_SLOTS);
+        for slot in 0..SOCD_SLOTS as u8 {
+            socd.push(self.get_socd_slot(slot).unwrap_or_else(|_| SocdPair::empty(slot)));
+        }
+
         Ok(KeyboardSnapshot {
             product_name: self.product_name.clone(),
             product_id: self.product_id,
@@ -449,6 +553,7 @@ impl Mad68Device {
             feature,
             deadband,
             keys,
+            socd,
         })
     }
 
@@ -467,6 +572,9 @@ impl Mad68Device {
         }
         if !data.keys_rt.is_empty() {
             self.set_rt_all_v2(&data.keys_rt)?;
+        }
+        for pair in &data.socd_pairs {
+            let _ = self.set_socd_slot(pair);
         }
         Ok(())
     }

@@ -1,6 +1,9 @@
-use crate::mad68::{DeadBand, KeyPerf, KeyboardFeature, LightInfo, COLS, ROWS, TOTAL_KEYS};
+use crate::mad68::{
+    DeadBand, KeyPerf, KeyboardFeature, KeyboardSnapshot, LightInfo, SocdPair, COLS, ROWS,
+    SOCD_SLOTS, TOTAL_KEYS,
+};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +15,7 @@ pub struct MadProfileData {
     pub deadband: Option<DeadBand>,
     pub apcs: Vec<f32>,
     pub keys_rt: Vec<KeyPerf>,
+    pub socd_pairs: Vec<SocdPair>,
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +170,19 @@ impl ProfileStore {
         parse_mad_config_file(&item.path)
     }
 
+    pub fn save_snapshot_to_current(&self, snap: &KeyboardSnapshot) -> Result<String, String> {
+        let cur = self
+            .current
+            .as_ref()
+            .ok_or_else(|| "Nenhum perfil ativo selecionado".to_string())?;
+        let item = self
+            .profiles
+            .get(&cur.to_lowercase())
+            .ok_or_else(|| format!("Perfil '{cur}' não encontrado"))?;
+        update_mad_config_file(&item.path, snap)?;
+        Ok(item.name.clone())
+    }
+
     pub fn current_index(&self) -> usize {
         let Some(ref cur) = self.current else {
             return 0;
@@ -262,13 +279,145 @@ pub fn parse_mad_config_file(path: &Path) -> Result<MadProfileData, String> {
         }
     }
 
+    let mut socd_pairs = Vec::with_capacity(SOCD_SLOTS);
+    for slot in 0..SOCD_SLOTS as u8 {
+        let slot_key = slot.to_string();
+        let pair = data
+            .pointer(&format!("/advancedAction/rsActions/{slot_key}/raw"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                let bytes: Vec<u8> = arr
+                    .iter()
+                    .filter_map(|x| x.as_u64().map(|n| n as u8))
+                    .collect();
+                SocdPair::from_raw(slot, &bytes)
+            })
+            .unwrap_or_else(|| SocdPair::empty(slot));
+        socd_pairs.push(pair);
+    }
+
     Ok(MadProfileData {
         light_info,
         feature,
         deadband,
         apcs,
         keys_rt,
+        socd_pairs,
     })
+}
+
+pub fn update_mad_config_file(path: &Path, snap: &KeyboardSnapshot) -> Result<(), String> {
+    let raw_csv = fs::read_to_string(path).map_err(|e| format!("Erro ao ler perfil: {e}"))?;
+    let ascii_bytes: Vec<u8> = raw_csv
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u8>().ok())
+        .collect();
+    let b64_outer = String::from_utf8(ascii_bytes).map_err(|e| format!("UTF-8 inválido: {e}"))?;
+    let outer_bytes = B64
+        .decode(b64_outer.trim())
+        .map_err(|e| format!("Base64 externo inválido: {e}"))?;
+    let mut outer_json: Value =
+        serde_json::from_slice(&outer_bytes).map_err(|e| format!("JSON externo inválido: {e}"))?;
+
+    let inner_b64 = outer_json
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Campo 'data' ausente no perfil".to_string())?;
+    let inner_bytes = B64
+        .decode(inner_b64.trim())
+        .map_err(|e| format!("Base64 interno inválido: {e}"))?;
+    let mut inner_json: Value =
+        serde_json::from_slice(&inner_bytes).map_err(|e| format!("JSON interno inválido: {e}"))?;
+
+    let target = if inner_json.get("data").is_some() {
+        inner_json.get_mut("data").unwrap()
+    } else {
+        &mut inner_json
+    };
+
+    target["lightInfo"] = json!({
+        "effect": snap.light.effect,
+        "speed": snap.light.speed,
+        "color": { "r": snap.light.r, "g": snap.light.g, "b": snap.light.b },
+        "brightness": snap.light.brightness
+    });
+
+    target["feature"] = json!({
+        "rgbArea": snap.feature.rgb_area,
+        "wasdSwitch": u8::from(snap.feature.wasd_switch),
+        "macSwitch": u8::from(snap.feature.mac_switch),
+        "winLock": u8::from(snap.feature.win_lock),
+        "nKroSwitch": u8::from(snap.feature.nkro_switch)
+    });
+
+    target["deadBand"] = json!({
+        "top": (snap.deadband.top * 100.0).round() / 100.0,
+        "bottom": (snap.deadband.bottom * 100.0).round() / 100.0
+    });
+
+    // Update togThs & rtKeys rows 0..ROWS while preserving any extra rows if present
+    let mut tog_rows = Vec::with_capacity(ROWS);
+    let mut rt_rows = Vec::with_capacity(ROWS);
+    for r in 0..ROWS {
+        let mut tog_row = Vec::with_capacity(COLS);
+        let mut rt_row = Vec::with_capacity(COLS);
+        for c in 0..COLS {
+            let k = snap.keys.get(r * COLS + c).copied().unwrap_or_default();
+            tog_row.push(json!({
+                "row": r,
+                "col": c,
+                "apc": (k.apc * 100.0).round() / 100.0
+            }));
+            rt_row.push(json!({
+                "row": r,
+                "col": c,
+                "on": u8::from(k.rt_on),
+                "release": (k.rt_release * 100.0).round() / 100.0,
+                "press": (k.rt_press * 100.0).round() / 100.0
+            }));
+        }
+        tog_rows.push(Value::Array(tog_row));
+        rt_rows.push(Value::Array(rt_row));
+    }
+    target["togThs"] = Value::Array(tog_rows);
+    target["rtKeys"] = Value::Array(rt_rows);
+
+    // Update advancedAction.rsActions slots 0..SOCD_SLOTS
+    if target.get("advancedAction").is_none() || !target["advancedAction"].is_object() {
+        target["advancedAction"] = json!({
+            "tapDanceActions": {},
+            "dksActions": {},
+            "rsActions": {}
+        });
+    }
+    if target["advancedAction"].get("rsActions").is_none()
+        || !target["advancedAction"]["rsActions"].is_object()
+    {
+        target["advancedAction"]["rsActions"] = json!({});
+    }
+    for pair in &snap.socd {
+        let raw = pair.to_raw_bytes(0x02, 0x01);
+        target["advancedAction"]["rsActions"][pair.slot.to_string()] = json!({
+            "raw": raw.to_vec()
+        });
+    }
+
+    let new_inner_str =
+        serde_json::to_string(&inner_json).map_err(|e| format!("Erro JSON interno: {e}"))?;
+    outer_json["data"] = Value::String(B64.encode(new_inner_str.as_bytes()));
+
+    let new_outer_str =
+        serde_json::to_string(&outer_json).map_err(|e| format!("Erro JSON externo: {e}"))?;
+    let new_b64_outer = B64.encode(new_outer_str.as_bytes());
+    let csv_out: String = new_b64_outer
+        .as_bytes()
+        .iter()
+        .map(|b| b.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+
+    fs::write(path, csv_out).map_err(|e| format!("Erro ao gravar arquivo de perfil: {e}"))?;
+    Ok(())
 }
 
 fn resolve_profiles_dir(app_data: &Path) -> PathBuf {

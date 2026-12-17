@@ -1,5 +1,5 @@
 use crate::hotkeys::{HotkeyAction, HotkeyController};
-use crate::mad68::{KeyboardSnapshot, Mad68Device, COLS, TOTAL_KEYS};
+use crate::mad68::{KeyboardSnapshot, Mad68Device, SocdPair, COLS, SOCD_SLOTS, TOTAL_KEYS};
 use crate::profiles::ProfileStore;
 use crate::tray;
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
@@ -17,8 +17,36 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Performance,
+    Socd,
     Lighting,
     Settings,
+}
+
+const SOCD_MODES: &[(u8, &str)] = &[
+    (2, "Última Tecla (Snap Tap / Last Input)"),
+    (1, "Rappy Snappy (Mais Profunda Vence)"),
+    (3, "Prioridade Tecla 1"),
+    (4, "Prioridade Tecla 2"),
+    (5, "Neutro (Ambas Cancelam)"),
+];
+
+fn key_label_for(row: u8, col: u8) -> &'static str {
+    for r in MAD68_LAYOUT {
+        for cap in *r {
+            if cap.row == row as usize && cap.col == col as usize {
+                return cap.label;
+            }
+        }
+    }
+    "?"
+}
+
+fn socd_mode_name(mode: u8) -> &'static str {
+    SOCD_MODES
+        .iter()
+        .find(|(m, _)| *m == mode)
+        .map(|(_, n)| *n)
+        .unwrap_or("Desativado")
 }
 
 enum WorkerMsg {
@@ -139,6 +167,10 @@ pub struct Mad68App {
     edit_rt_on: bool,
     edit_rt_press: f32,
     edit_rt_release: f32,
+    socd_pick_step: u8, // 1 = picking key1, 2 = picking key2
+    socd_key1: (u8, u8),
+    socd_key2: (u8, u8),
+    socd_mode: u8,
     profiles: Arc<Mutex<ProfileStore>>,
     tray: Option<TrayIcon>,
     hotkeys: HotkeyController,
@@ -188,6 +220,10 @@ impl Mad68App {
             edit_rt_on: false,
             edit_rt_press: 0.30,
             edit_rt_release: 0.30,
+            socd_pick_step: 1,
+            socd_key1: (2, 1), // A
+            socd_key2: (2, 3), // D
+            socd_mode: 2,      // Last Input Priority (Snap Tap)
             profiles,
             tray: tray_icon,
             hotkeys,
@@ -246,6 +282,9 @@ impl Mad68App {
         }
         if data.keys_rt.len() == TOTAL_KEYS {
             self.snapshot.keys = data.keys_rt.clone();
+        }
+        if data.socd_pairs.len() == SOCD_SLOTS {
+            self.snapshot.socd = data.socd_pairs.clone();
         }
 
         self.busy = true;
@@ -677,6 +716,7 @@ impl Mad68App {
                             }
                         }
 
+                        let saved_name = self.save_current_profile_silently();
                         let apcs: Vec<f32> = self.snapshot.keys.iter().map(|k| k.apc).collect();
                         let keys = self.snapshot.keys.clone();
                         let db = self.snapshot.deadband;
@@ -693,10 +733,11 @@ impl Mad68App {
                             });
                             match res {
                                 Ok(()) => {
-                                    let _ = tx.send(WorkerMsg::StatusUpdate(
-                                        "Performance gravada no teclado!".to_string(),
-                                        false,
-                                    ));
+                                    let msg = match saved_name {
+                                        Some(n) => format!("Performance aplicada e salva no perfil '{n}'!"),
+                                        None => "Performance gravada no teclado!".to_string(),
+                                    };
+                                    let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
                                 }
                                 Err(e) => {
                                     let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
@@ -706,6 +747,285 @@ impl Mad68App {
                     }
                 });
             });
+    }
+
+    fn save_current_profile_silently(&self) -> Option<String> {
+        let store = self.profiles.lock().unwrap();
+        store.save_snapshot_to_current(&self.snapshot).ok()
+    }
+
+    fn apply_socd_and_save(&mut self) {
+        let saved_name = self.save_current_profile_silently();
+        let pairs = self.snapshot.socd.clone();
+        self.busy = true;
+        self.status_text = "Gravando SOCD no MAD68...".to_string();
+        self.status_is_error = false;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let res = Mad68Device::connect().and_then(|dev| {
+                for p in &pairs {
+                    dev.set_socd_slot(p)?;
+                }
+                Ok(())
+            });
+            match res {
+                Ok(()) => {
+                    let msg = match saved_name {
+                        Some(n) => format!("SOCD aplicado no MAD68 e salvo no perfil '{n}'!"),
+                        None => "SOCD aplicado no MAD68!".to_string(),
+                    };
+                    let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                }
+            }
+        });
+    }
+
+    fn render_socd_tab(&mut self, ui: &mut egui::Ui) {
+        let active_profile = self
+            .profiles
+            .lock()
+            .unwrap()
+            .current
+            .clone()
+            .unwrap_or_else(|| "Nenhum".to_string());
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("SOCD / Snap Tap — Perfil: {active_profile}"))
+                    .size(15.0)
+                    .strong(),
+            );
+            ui.add_space(12.0);
+            if ui
+                .add_enabled(
+                    !self.busy,
+                    egui::Button::new("⚡ Preset A + D (Snap Tap)")
+                        .fill(Color32::from_rgb(37, 99, 235)),
+                )
+                .clicked()
+            {
+                self.upsert_socd_pair((2, 1), (2, 3), 2);
+                self.apply_socd_and_save();
+            }
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("⚡ Preset W + S"))
+                .clicked()
+            {
+                self.upsert_socd_pair((1, 2), (2, 2), 2);
+                self.apply_socd_and_save();
+            }
+            if ui
+                .add_enabled(!self.busy, egui::Button::new("🗑 Limpar Todos"))
+                .clicked()
+            {
+                for (i, p) in self.snapshot.socd.iter_mut().enumerate() {
+                    *p = SocdPair::empty(i as u8);
+                }
+                self.apply_socd_and_save();
+            }
+        });
+
+        ui.add_space(8.0);
+
+        // Active SOCD pairs list
+        let mut remove_slot: Option<usize> = None;
+        egui::Frame::new()
+            .fill(Color32::from_rgb(22, 27, 36))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 68)))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                let active_pairs: Vec<(usize, SocdPair)> = self
+                    .snapshot
+                    .socd
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.mode != 0)
+                    .map(|(i, p)| (i, *p))
+                    .collect();
+
+                if active_pairs.is_empty() {
+                    ui.label(
+                        RichText::new("Nenhum par SOCD ativo neste perfil. Use um preset acima ou selecione 2 teclas abaixo.")
+                            .size(12.0)
+                            .color(Color32::from_rgb(148, 163, 184)),
+                    );
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, p) in active_pairs {
+                            let k1 = key_label_for(p.key1_row, p.key1_col);
+                            let k2 = key_label_for(p.key2_row, p.key2_col);
+                            let m = socd_mode_name(p.mode);
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(30, 58, 138))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{k1} ↔ {k2}  ({m})"))
+                                                .size(12.0)
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        );
+                                        if ui
+                                            .add_enabled(!self.busy, egui::Button::new("✖").frame(false))
+                                            .clicked()
+                                        {
+                                            remove_slot = Some(idx);
+                                        }
+                                    });
+                                });
+                        }
+                    });
+                }
+            });
+
+        if let Some(slot) = remove_slot {
+            if let Some(p) = self.snapshot.socd.get_mut(slot) {
+                *p = SocdPair::empty(slot as u8);
+            }
+            self.apply_socd_and_save();
+        }
+
+        ui.add_space(10.0);
+
+        // Visual key picker for Key 1 (Green) & Key 2 (Orange)
+        ui.horizontal(|ui| {
+            let k1_label = key_label_for(self.socd_key1.0, self.socd_key1.1);
+            let k2_label = key_label_for(self.socd_key2.0, self.socd_key2.1);
+
+            let b1 = ui.selectable_label(
+                self.socd_pick_step == 1,
+                RichText::new(format!("Tecla 1: [{k1_label}]"))
+                    .strong()
+                    .color(Color32::from_rgb(74, 222, 128)),
+            );
+            if b1.clicked() {
+                self.socd_pick_step = 1;
+            }
+
+            let b2 = ui.selectable_label(
+                self.socd_pick_step == 2,
+                RichText::new(format!("Tecla 2: [{k2_label}]"))
+                    .strong()
+                    .color(Color32::from_rgb(251, 146, 60)),
+            );
+            if b2.clicked() {
+                self.socd_pick_step = 2;
+            }
+
+            ui.add_space(8.0);
+            egui::ComboBox::from_id_salt("socd_mode_combo")
+                .selected_text(socd_mode_name(self.socd_mode))
+                .show_ui(ui, |ui| {
+                    for &(m, name) in SOCD_MODES {
+                        ui.selectable_value(&mut self.socd_mode, m, name);
+                    }
+                });
+
+            ui.add_space(8.0);
+            if ui
+                .add_enabled(
+                    !self.busy && self.socd_key1 != self.socd_key2,
+                    egui::Button::new(RichText::new("🎯 Adicionar & Salvar").strong().color(Color32::WHITE))
+                        .fill(Color32::from_rgb(22, 163, 74)),
+                )
+                .clicked()
+            {
+                self.upsert_socd_pair(self.socd_key1, self.socd_key2, self.socd_mode);
+                self.apply_socd_and_save();
+            }
+        });
+
+        ui.add_space(6.0);
+
+        let unit = 44.0;
+        let gap = 4.0;
+        egui::Frame::new()
+            .fill(Color32::from_rgb(18, 22, 30))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(40, 48, 64)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                for row in MAD68_LAYOUT {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                        for cap in *row {
+                            let pos = (cap.row as u8, cap.col as u8);
+                            let is_k1 = self.socd_key1 == pos;
+                            let is_k2 = self.socd_key2 == pos;
+                            let in_active = self.snapshot.socd.iter().any(|p| {
+                                p.mode != 0
+                                    && ((p.key1_row, p.key1_col) == pos
+                                        || (p.key2_row, p.key2_col) == pos)
+                            });
+
+                            let fill = if is_k1 {
+                                Color32::from_rgb(22, 163, 74)
+                            } else if is_k2 {
+                                Color32::from_rgb(234, 88, 12)
+                            } else if in_active {
+                                Color32::from_rgb(30, 58, 138)
+                            } else {
+                                Color32::from_rgb(30, 36, 48)
+                            };
+                            let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
+                            let btn = egui::Button::new(
+                                RichText::new(cap.label).size(11.0).color(Color32::WHITE),
+                            )
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(55, 65, 81)))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::new(w, 40.0));
+
+                            if ui.add(btn).clicked() {
+                                if self.socd_pick_step == 1 {
+                                    self.socd_key1 = pos;
+                                    self.socd_pick_step = 2;
+                                } else {
+                                    self.socd_key2 = pos;
+                                    self.socd_pick_step = 1;
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
+    }
+
+    fn upsert_socd_pair(&mut self, k1: (u8, u8), k2: (u8, u8), mode: u8) {
+        // Update existing pair if same keys already configured
+        if let Some(existing) = self.snapshot.socd.iter_mut().find(|p| {
+            p.mode != 0
+                && (((p.key1_row, p.key1_col) == k1 && (p.key2_row, p.key2_col) == k2)
+                    || ((p.key1_row, p.key1_col) == k2 && (p.key2_row, p.key2_col) == k1))
+        }) {
+            existing.mode = mode;
+            existing.key1_row = k1.0;
+            existing.key1_col = k1.1;
+            existing.key2_row = k2.0;
+            existing.key2_col = k2.1;
+            existing.rs_apc_lv = 10;
+            existing.rt_sw = 1;
+            return;
+        }
+        // Otherwise use first empty slot
+        if let Some(empty) = self.snapshot.socd.iter_mut().find(|p| p.mode == 0) {
+            empty.mode = mode;
+            empty.key1_row = k1.0;
+            empty.key1_col = k1.1;
+            empty.key2_row = k2.0;
+            empty.key2_col = k2.1;
+            empty.rs_apc_lv = 10;
+            empty.rt_sw = 1;
+            empty.gapc_sw = 0;
+            empty.layer = 0;
+        }
     }
 
     fn render_lighting_tab(&mut self, ui: &mut egui::Ui) {
@@ -761,6 +1081,7 @@ impl Mad68App {
                     )
                     .clicked()
                 {
+                    let saved_name = self.save_current_profile_silently();
                     let light = self.snapshot.light.clone();
                     self.busy = true;
                     self.status_text = "Aplicando RGB...".to_string();
@@ -769,10 +1090,11 @@ impl Mad68App {
                         let res = Mad68Device::connect().and_then(|dev| dev.set_light_info(&light));
                         match res {
                             Ok(()) => {
-                                let _ = tx.send(WorkerMsg::StatusUpdate(
-                                    "RGB atualizado no MAD68!".to_string(),
-                                    false,
-                                ));
+                                let msg = match saved_name {
+                                    Some(n) => format!("RGB aplicado e salvo no perfil '{n}'!"),
+                                    None => "RGB atualizado no MAD68!".to_string(),
+                                };
+                                let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
                             }
                             Err(e) => {
                                 let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
@@ -805,6 +1127,7 @@ impl Mad68App {
                     )
                     .clicked()
                 {
+                    let saved_name = self.save_current_profile_silently();
                     let feat = self.snapshot.feature.clone();
                     self.busy = true;
                     let tx = self.tx.clone();
@@ -812,10 +1135,11 @@ impl Mad68App {
                         let res = Mad68Device::connect().and_then(|dev| dev.set_feature(&feat));
                         match res {
                             Ok(()) => {
-                                let _ = tx.send(WorkerMsg::StatusUpdate(
-                                    "Recursos salvos no MAD68!".to_string(),
-                                    false,
-                                ));
+                                let msg = match saved_name {
+                                    Some(n) => format!("Recursos salvos no teclado e no perfil '{n}'!"),
+                                    None => "Recursos salvos no MAD68!".to_string(),
+                                };
+                                let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
                             }
                             Err(e) => {
                                 let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
@@ -895,6 +1219,7 @@ impl eframe::App for Mad68App {
                     ui.add_space(16.0);
 
                     ui.selectable_value(&mut self.tab, Tab::Performance, "⚡ Performance");
+                    ui.selectable_value(&mut self.tab, Tab::Socd, "🎯 SOCD");
                     ui.selectable_value(&mut self.tab, Tab::Lighting, "🌈 Iluminação");
                     ui.selectable_value(&mut self.tab, Tab::Settings, "⚙ Configurações");
 
@@ -954,6 +1279,7 @@ impl eframe::App for Mad68App {
             .show(ctx, |ui| {
                 match self.tab {
                     Tab::Performance => self.render_performance_tab(ui),
+                    Tab::Socd => self.render_socd_tab(ui),
                     Tab::Lighting => self.render_lighting_tab(ui),
                     Tab::Settings => self.render_settings_tab(ui),
                 }
