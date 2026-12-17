@@ -21,8 +21,10 @@ const SUB_DEADBAND: u8 = 0x0B;
 const SUB_BUFFER_TOG_TH: u8 = 0x0D;
 const SUB_BUFFER_RT: u8 = 0x0E;
 const SUB_FEATURE: u8 = 0x11;
+const SUB_SAVE_LAMPLIGHT: u8 = 0x12;
 const SUB_RS_SOCD: u8 = 0x20;
 const SUB_LIGHT_INFO: u8 = 0x41;
+const SUB_SET_CUSTOM_LAMPLIGHT: u8 = 0x42;
 
 const SOCD_SUB_GET: u8 = 0x01;
 const SOCD_SUB_SET: u8 = 0x02;
@@ -501,6 +503,33 @@ impl Mad68Device {
         Ok(())
     }
 
+    pub fn set_custom_lamplight(&self, rows: &[Vec<[u8; 3]>]) -> Result<(), String> {
+        for (r_idx, row) in rows.iter().take(ROWS).enumerate() {
+            for (chunk_idx, chunk) in row.chunks(8).enumerate() {
+                let mut tx = [0u8; 32];
+                tx[0] = CMD_LIGHT_SET; // 0x07 (id_custom_set_value)
+                tx[1] = SUB_SET_CUSTOM_LAMPLIGHT; // 0x42
+                tx[2] = r_idx as u8;
+                tx[3] = (chunk_idx * 8) as u8;
+                tx[4] = chunk.len() as u8;
+                for (k, rgb) in chunk.iter().enumerate() {
+                    let base = 5 + k * 3;
+                    tx[base] = rgb[0];
+                    tx[base + 1] = rgb[1];
+                    tx[base + 2] = rgb[2];
+                }
+                self.transfer(&tx)?;
+            }
+        }
+        let mut save_tx = [0u8; 32];
+        save_tx[0] = CMD_SET_KB_VALUE;
+        save_tx[1] = SUB_CUSTOM_ID;
+        save_tx[2] = SUB_SAVE_LAMPLIGHT;
+        let _ = self.transfer(&save_tx);
+        thread::sleep(Duration::from_millis(80));
+        Ok(())
+    }
+
     pub fn get_socd_slot(&self, slot: u8) -> Result<SocdPair, String> {
         let mut tx = [0u8; 32];
         tx[0] = CMD_GET_KB_VALUE;
@@ -560,6 +589,9 @@ impl Mad68Device {
     pub fn apply_profile(&self, data: &MadProfileData) -> Result<(), String> {
         if let Some(ref light) = data.light_info {
             let _ = self.set_light_info(light);
+        }
+        if !data.custom_lamplight.is_empty() {
+            let _ = self.set_custom_lamplight(&data.custom_lamplight);
         }
         if let Some(ref feat) = data.feature {
             let _ = self.set_feature(feat);

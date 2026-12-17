@@ -25,6 +25,10 @@ dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 panic = "abort"

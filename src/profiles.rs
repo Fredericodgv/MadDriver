@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct MadProfileData {
     pub light_info: Option<LightInfo>,
+    pub custom_lamplight: Vec<Vec<[u8; 3]>>,
     pub feature: Option<KeyboardFeature>,
     pub deadband: Option<DeadBand>,
     pub apcs: Vec<f32>,
@@ -324,8 +325,31 @@ pub fn parse_mad_config_file(path: &Path) -> Result<MadProfileData, String> {
         socd_pairs.push(pair);
     }
 
+    let mut custom_lamplight = Vec::new();
+    if let Some(rows) = data.get("customLamplight").and_then(|v| v.as_array()) {
+        for row_val in rows.iter().take(ROWS) {
+            let mut row_rgb = Vec::with_capacity(COLS);
+            if let Some(cols) = row_val.as_array() {
+                for cell in cols.iter().take(COLS) {
+                    if let Some(arr) = cell.as_array() {
+                        let r = arr.first().and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                        let g = arr.get(1).and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                        let b = arr.get(2).and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                        row_rgb.push([r, g, b]);
+                    } else {
+                        row_rgb.push([0, 0, 0]);
+                    }
+                }
+            }
+            if !row_rgb.is_empty() {
+                custom_lamplight.push(row_rgb);
+            }
+        }
+    }
+
     Ok(MadProfileData {
         light_info,
+        custom_lamplight,
         feature,
         deadband,
         apcs,

@@ -1,6 +1,7 @@
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::GlobalHotKeyManager;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const DIGIT_CODES: [Code; 9] = [
     Code::Digit1,
@@ -24,7 +25,7 @@ pub enum HotkeyAction {
 pub struct HotkeyController {
     manager: Option<GlobalHotKeyManager>,
     registered: Vec<HotKey>,
-    actions: HashMap<u32, HotkeyAction>,
+    actions: Arc<Mutex<HashMap<u32, HotkeyAction>>>,
 }
 
 impl HotkeyController {
@@ -32,8 +33,12 @@ impl HotkeyController {
         Self {
             manager: GlobalHotKeyManager::new().ok(),
             registered: Vec::new(),
-            actions: HashMap::new(),
+            actions: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn actions_handle(&self) -> Arc<Mutex<HashMap<u32, HotkeyAction>>> {
+        Arc::clone(&self.actions)
     }
 
     pub fn register_for_count(&mut self, profile_count: usize) {
@@ -41,10 +46,11 @@ impl HotkeyController {
             return;
         };
 
+        let mut map = self.actions.lock().unwrap();
         if !self.registered.is_empty() {
             let _ = mgr.unregister_all(&self.registered);
             self.registered.clear();
-            self.actions.clear();
+            map.clear();
         }
 
         let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
@@ -53,25 +59,21 @@ impl HotkeyController {
         for idx in 0..count {
             let hk = HotKey::new(mods, DIGIT_CODES[idx]);
             if mgr.register(hk).is_ok() {
-                self.actions.insert(hk.id(), HotkeyAction::ProfileIndex(idx));
+                map.insert(hk.id(), HotkeyAction::ProfileIndex(idx));
                 self.registered.push(hk);
             }
         }
 
         let hk_next = HotKey::new(mods, Code::KeyN);
         if mgr.register(hk_next).is_ok() {
-            self.actions.insert(hk_next.id(), HotkeyAction::NextProfile);
+            map.insert(hk_next.id(), HotkeyAction::NextProfile);
             self.registered.push(hk_next);
         }
 
         let hk_prev = HotKey::new(mods, Code::KeyP);
         if mgr.register(hk_prev).is_ok() {
-            self.actions.insert(hk_prev.id(), HotkeyAction::PrevProfile);
+            map.insert(hk_prev.id(), HotkeyAction::PrevProfile);
             self.registered.push(hk_prev);
         }
-    }
-
-    pub fn action_for(&self, id: u32) -> Option<HotkeyAction> {
-        self.actions.get(&id).copied()
     }
 }

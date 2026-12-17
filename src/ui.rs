@@ -51,6 +51,7 @@ fn socd_mode_name(mode: u8) -> &'static str {
 
 enum WorkerMsg {
     SnapshotLoaded(Result<KeyboardSnapshot, String>),
+    ProfileAppliedInBg(String, crate::profiles::MadProfileData, String, bool),
     StatusUpdate(String, bool),
 }
 
@@ -180,8 +181,8 @@ pub struct Mad68App {
     hotkeys: HotkeyController,
     rx: Receiver<WorkerMsg>,
     tx: Sender<WorkerMsg>,
+    busy_atomic: Arc<AtomicBool>,
     should_quit: Arc<AtomicBool>,
-    show_requested: Arc<AtomicBool>,
     start_hidden_pending: bool,
     autostart_enabled: bool,
     last_reconnect_try: std::time::Instant,
@@ -202,20 +203,121 @@ impl Mad68App {
         let tray_icon = tray::create_tray(&list, cur.as_deref());
         let mut hotkeys = HotkeyController::new();
         hotkeys.register_for_count(list.len());
+        let hk_actions_bg = hotkeys.actions_handle();
 
         let (tx, rx) = mpsc::channel();
         let profiles = Arc::new(Mutex::new(profiles_store));
         let should_quit = Arc::new(AtomicBool::new(false));
+        let busy_atomic = Arc::new(AtomicBool::new(false));
 
-        // Background ticker wakes egui every 120ms so tray clicks & hotkeys work even when hidden!
-        let ctx_clone = cc.egui_ctx.clone();
-        let quit_clone = Arc::clone(&should_quit);
-        thread::spawn(move || {
-            while !quit_clone.load(Ordering::Relaxed) {
-                thread::sleep(std::time::Duration::from_millis(120));
-                ctx_clone.request_repaint();
-            }
-        });
+        // Dedicated background thread handles Tray clicks, Menu items, Global Hotkeys,
+        // and second-instance focus requests EVEN WHEN the egui window is hidden!
+        {
+            let ctx_bg = cc.egui_ctx.clone();
+            let quit_bg = Arc::clone(&should_quit);
+            let show_bg = Arc::clone(&show_requested);
+            let profiles_bg = Arc::clone(&profiles);
+            let busy_bg = Arc::clone(&busy_atomic);
+            let tx_bg = tx.clone();
+
+            thread::spawn(move || {
+                while !quit_bg.load(Ordering::Relaxed) {
+                    // 1. Second instance requested window focus
+                    if show_bg.swap(false, Ordering::SeqCst) {
+                        restore_native_window(&ctx_bg);
+                    }
+
+                    // 2. Tray icon left-click or double-click -> show & focus window
+                    while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+                        if let TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        }
+                        | TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = ev
+                        {
+                            restore_native_window(&ctx_bg);
+                        }
+                    }
+
+                    // 3. Tray context menu items
+                    while let Ok(ev) = MenuEvent::receiver().try_recv() {
+                        let id = ev.id.0.as_str();
+                        if let Some(name) = id.strip_prefix("profile:") {
+                            apply_profile_bg(
+                                name.to_string(),
+                                &profiles_bg,
+                                &busy_bg,
+                                &tx_bg,
+                                &ctx_bg,
+                            );
+                        } else {
+                            match id {
+                                "open" => restore_native_window(&ctx_bg),
+                                "folder" => {
+                                    let dir = profiles_bg.lock().unwrap().profiles_dir();
+                                    open_folder_in_explorer(&dir);
+                                }
+                                "autostart" => {
+                                    tray::toggle_autostart();
+                                    ctx_bg.request_repaint();
+                                }
+                                "quit" => {
+                                    quit_bg.store(true, Ordering::SeqCst);
+                                    std::process::exit(0);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    // 4. Global hotkeys (Ctrl+Alt+1..9, Ctrl+Alt+N, Ctrl+Alt+P)
+                    while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
+                        if ev.state != HotKeyState::Pressed {
+                            continue;
+                        }
+                        let action = hk_actions_bg
+                            .lock()
+                            .ok()
+                            .and_then(|m| m.get(&ev.id).copied());
+                        if let Some(action) = action {
+                            let target_name = {
+                                let store = profiles_bg.lock().unwrap();
+                                let list = store.ordered_list();
+                                if list.is_empty() {
+                                    None
+                                } else {
+                                    match action {
+                                        HotkeyAction::ProfileIndex(i) => {
+                                            list.get(i).map(|p| p.name.clone())
+                                        }
+                                        HotkeyAction::NextProfile => {
+                                            let cur = store.current_index();
+                                            list.get((cur + 1) % list.len())
+                                                .map(|p| p.name.clone())
+                                        }
+                                        HotkeyAction::PrevProfile => {
+                                            let cur = store.current_index();
+                                            let len = list.len();
+                                            list.get((cur + len - 1) % len)
+                                                .map(|p| p.name.clone())
+                                        }
+                                    }
+                                }
+                            };
+                            if let Some(name) = target_name {
+                                apply_profile_bg(name, &profiles_bg, &busy_bg, &tx_bg, &ctx_bg);
+                            }
+                        }
+                    }
+
+                    thread::sleep(std::time::Duration::from_millis(50));
+                }
+            });
+        }
 
         let mut app = Self {
             tab: Tab::Performance,
@@ -242,8 +344,8 @@ impl Mad68App {
             hotkeys,
             rx,
             tx,
+            busy_atomic,
             should_quit,
-            show_requested,
             start_hidden_pending: start_hidden,
             autostart_enabled: tray::is_autostart_enabled(),
             last_reconnect_try: std::time::Instant::now(),
@@ -306,13 +408,17 @@ impl Mad68App {
         }
 
         self.busy = true;
+        self.busy_atomic.store(true, Ordering::SeqCst);
         self.busy_label = format!("Aplicando perfil '{profile_name}'...");
         self.status_text = format!("Aplicando perfil '{profile_name}' via HID...");
         self.status_is_error = false;
         let tx = self.tx.clone();
+        let busy_flag = Arc::clone(&self.busy_atomic);
         thread::spawn(move || {
             let start = std::time::Instant::now();
-            match Mad68Device::connect().and_then(|dev| dev.apply_profile(&data)) {
+            let res = Mad68Device::connect().and_then(|dev| dev.apply_profile(&data));
+            busy_flag.store(false, Ordering::SeqCst);
+            match res {
                 Ok(()) => {
                     let ms = start.elapsed().as_millis();
                     let msg = format!("Perfil '{profile_name}' aplicado ({ms} ms)");
@@ -339,15 +445,13 @@ impl Mad68App {
         self.hotkeys.register_for_count(list.len());
     }
 
-    fn poll_system_events(&mut self, ctx: &egui::Context) {
-        if self.show_requested.swap(false, Ordering::SeqCst) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
+    fn poll_system_events(&mut self, _ctx: &egui::Context) {
+        self.autostart_enabled = tray::is_autostart_enabled();
 
-        // 1. Worker messages
+        // Drain worker messages
         while let Ok(msg) = self.rx.try_recv() {
             self.busy = false;
+            self.busy_atomic.store(false, Ordering::SeqCst);
             self.busy_label.clear();
             match msg {
                 WorkerMsg::SnapshotLoaded(Ok(snap)) => {
@@ -370,89 +474,36 @@ impl Mad68App {
                     self.status_text = e;
                     self.status_is_error = true;
                 }
+                WorkerMsg::ProfileAppliedInBg(_name, data, status, is_err) => {
+                    if let Some(ref l) = data.light_info {
+                        self.snapshot.light = l.clone();
+                    }
+                    if let Some(ref f) = data.feature {
+                        self.snapshot.feature = f.clone();
+                    }
+                    if let Some(db) = data.deadband {
+                        self.snapshot.deadband = db;
+                    }
+                    if data.keys_rt.len() == TOTAL_KEYS {
+                        self.snapshot.keys = data.keys_rt;
+                    }
+                    if data.socd_pairs.len() == SOCD_SLOTS {
+                        self.snapshot.socd = data.socd_pairs;
+                    }
+                    self.status_text = status;
+                    self.status_is_error = is_err;
+                    if !is_err {
+                        self.connected = true;
+                    }
+                    self.refresh_tray();
+                }
                 WorkerMsg::StatusUpdate(text, is_err) => {
                     self.status_text = text;
                     self.status_is_error = is_err;
                     if !is_err {
                         self.connected = true;
                     }
-                }
-            }
-        }
-
-        // 2. Tray icon click -> show window
-        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::DoubleClick {
-                button: MouseButton::Left,
-                ..
-            }
-            | TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = ev
-            {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-        }
-
-        // 3. Tray context menu events
-        while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            let id = ev.id.0.as_str();
-            if let Some(name) = id.strip_prefix("profile:") {
-                self.trigger_apply_profile(name.to_string());
-            } else {
-                match id {
-                    "open" => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    }
-                    "folder" => {
-                        let dir = self.profiles.lock().unwrap().profiles_dir();
-                        open_folder_in_explorer(&dir);
-                    }
-                    "autostart" => {
-                        self.autostart_enabled = tray::toggle_autostart();
-                        self.refresh_tray();
-                    }
-                    "quit" => {
-                        self.should_quit.store(true, Ordering::SeqCst);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        // 4. Global hotkeys (Ctrl+Alt+1..9, Ctrl+Alt+N, Ctrl+Alt+P)
-        while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-            if ev.state != HotKeyState::Pressed {
-                continue;
-            }
-            if let Some(action) = self.hotkeys.action_for(ev.id) {
-                let target_name = {
-                    let store = self.profiles.lock().unwrap();
-                    let list = store.ordered_list();
-                    if list.is_empty() {
-                        None
-                    } else {
-                        match action {
-                            HotkeyAction::ProfileIndex(i) => list.get(i).map(|p| p.name.clone()),
-                            HotkeyAction::NextProfile => {
-                                let cur = store.current_index();
-                                list.get((cur + 1) % list.len()).map(|p| p.name.clone())
-                            }
-                            HotkeyAction::PrevProfile => {
-                                let cur = store.current_index();
-                                let len = list.len();
-                                list.get((cur + len - 1) % len).map(|p| p.name.clone())
-                            }
-                        }
-                    }
-                };
-                if let Some(name) = target_name {
-                    self.trigger_apply_profile(name);
+                    self.refresh_tray();
                 }
             }
         }
@@ -1721,6 +1772,85 @@ fn apply_dark_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(45, 55, 72);
     visuals.widgets.active.bg_fill = Color32::from_rgb(37, 99, 235);
     ctx.set_visuals(visuals);
+}
+
+fn apply_profile_bg(
+    profile_name: String,
+    profiles: &Arc<Mutex<ProfileStore>>,
+    busy: &Arc<AtomicBool>,
+    tx: &Sender<WorkerMsg>,
+    ctx: &egui::Context,
+) {
+    if busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    let data_res = {
+        let mut store = profiles.lock().unwrap();
+        store.current = Some(profile_name.clone());
+        store.load_profile_data(&profile_name)
+    };
+
+    let data = match data_res {
+        Ok(d) => d,
+        Err(e) => {
+            busy.store(false, Ordering::SeqCst);
+            let msg = format!("Erro ao ler perfil '{profile_name}': {e}");
+            show_windows_toast("MAD68 Driver", &msg);
+            let _ = tx.send(WorkerMsg::StatusUpdate(msg, true));
+            ctx.request_repaint();
+            return;
+        }
+    };
+
+    let tx_clone = tx.clone();
+    let busy_clone = Arc::clone(busy);
+    let ctx_clone = ctx.clone();
+    thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let res = Mad68Device::connect().and_then(|dev| dev.apply_profile(&data));
+        busy_clone.store(false, Ordering::SeqCst);
+        match res {
+            Ok(()) => {
+                let ms = start.elapsed().as_millis();
+                let msg = format!("Perfil '{profile_name}' aplicado ({ms} ms)");
+                show_windows_toast("MAD68 Driver", &msg);
+                let _ = tx_clone.send(WorkerMsg::ProfileAppliedInBg(
+                    profile_name,
+                    data,
+                    msg,
+                    false,
+                ));
+            }
+            Err(e) => {
+                let msg = format!("Falha ao aplicar '{profile_name}': {e}");
+                show_windows_toast("MAD68 Driver", &msg);
+                let _ = tx_clone.send(WorkerMsg::StatusUpdate(msg, true));
+            }
+        }
+        ctx_clone.request_repaint();
+    });
+}
+
+fn restore_native_window(ctx: &egui::Context) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        let title: Vec<u16> = "MAD68 Driver (Rust Native)\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_SHOW);
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.request_repaint();
 }
 
 fn show_windows_toast(title: &str, body: &str) {

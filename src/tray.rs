@@ -62,16 +62,17 @@ fn build_menu(profiles: &[ProfileItem], current: Option<&str>) -> Menu {
     let _ = menu.append(&PredefinedMenuItem::separator());
 
     for (idx, p) in profiles.iter().enumerate() {
-        let checked = current
+        let active = current
             .map(|c| c.eq_ignore_ascii_case(&p.name))
             .unwrap_or(false);
+        let marker = if active { "● " } else { "   " };
         let hint = if idx < 9 {
             format!("  (Ctrl+Alt+{})", idx + 1)
         } else {
             String::new()
         };
-        let label = format!("{}{}", p.name, hint);
-        let item = CheckMenuItem::with_id(format!("profile:{}", p.name), label, true, checked, None);
+        let label = format!("{}{}{}", marker, p.name, hint);
+        let item = MenuItem::with_id(format!("profile:{}", p.name), label, true, None);
         let _ = menu.append(&item);
     }
 
