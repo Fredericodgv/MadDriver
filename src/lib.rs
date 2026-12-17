@@ -251,10 +251,16 @@ fn notify_profile(app: &AppHandle, profile_name: &str, custom_body: Option<&str>
 }
 
 pub fn open_or_focus_driver_window(app: &AppHandle) {
+    open_driver_window_with_visibility(app, true);
+}
+
+pub fn open_driver_window_with_visibility(app: &AppHandle, visible: bool) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
+        if visible {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
         return;
     }
 
@@ -263,6 +269,7 @@ pub fn open_or_focus_driver_window(app: &AppHandle) {
         .title("MAD68 Driver")
         .inner_size(1280.0, 800.0)
         .min_inner_size(1024.0, 700.0)
+        .visible(visible)
         .initialization_script(init_script)
         .build()
     {
@@ -372,6 +379,18 @@ pub fn run() {
 
             if !start_hidden {
                 open_or_focus_driver_window(handle);
+            } else {
+                // If started hidden with Windows and no HID cache exists yet,
+                // start WebView hidden so it auto-connects to the keyboard immediately
+                let any_cached = handle
+                    .state::<AppState>()
+                    .profiles
+                    .get_profiles()
+                    .iter()
+                    .any(|p| p.cached_hid);
+                if !any_cached {
+                    open_driver_window_with_visibility(handle, false);
+                }
             }
 
             Ok(())

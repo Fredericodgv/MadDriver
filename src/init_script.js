@@ -302,6 +302,24 @@
   let lastActiveProfileName = '';
   let savedOrder = [];
   let draggedProfileName = null;
+  let autoConnectDone = false;
+
+  function tryAutoConnectKeyboard() {
+    if (autoConnectDone) return;
+    if (document.querySelector('.config-item')) {
+      autoConnectDone = true;
+      return;
+    }
+    const cards = document.querySelectorAll('.equipment-card');
+    if (cards.length > 0) {
+      autoConnectDone = true;
+      LOG(`Auto-conectando diretamente ao teclado (${cards.length} card encontrado)...`);
+      setTimeout(() => {
+        const card = document.querySelector('.equipment-card');
+        if (card) card.click();
+      }, 250);
+    }
+  }
 
   function injectReorderStyles() {
     if (document.getElementById('mad68-reorder-style')) return;
@@ -611,6 +629,7 @@
       rafPending = true;
       requestAnimationFrame(() => {
         rafPending = false;
+        tryAutoConnectKeyboard();
         applyOrderAndControls();
       });
     });
@@ -632,9 +651,10 @@
     let checks = 0;
     const timer = setInterval(() => {
       checks++;
+      tryAutoConnectKeyboard();
       applyOrderAndControls();
-      if (checks >= 12) clearInterval(timer);
-    }, 800);
+      if (checks >= 15) clearInterval(timer);
+    }, 600);
   }
 
   if (document.readyState === 'loading') {
