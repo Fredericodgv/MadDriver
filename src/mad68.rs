@@ -8,12 +8,16 @@ pub const MAD_VID: u16 = 0x373B;
 pub const ROWS: usize = 5;
 pub const COLS: usize = 15;
 pub const TOTAL_KEYS: usize = ROWS * COLS;
+pub const KEYMAP_LAYERS: usize = 2;
 
 // DuckBread / VIA command IDs (Mu)
 const CMD_GET_KB_VALUE: u8 = 0x02;
 const CMD_SET_KB_VALUE: u8 = 0x03;
+const CMD_KEYMAP_SET_ONE: u8 = 0x05;
 const CMD_LIGHT_SET: u8 = 0x07;
 const CMD_LIGHT_GET: u8 = 0x08;
+const CMD_KEYMAP_GET_BUF: u8 = 0x12;
+const CMD_KEYMAP_SET_BUF: u8 = 0x13;
 
 // DuckBread custom sub-IDs (Bu)
 const SUB_CUSTOM_ID: u8 = 0x96;
@@ -188,6 +192,21 @@ impl SocdPair {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyAction {
+    pub key_class: u8,
+    pub key_id: u8,
+}
+
+impl Default for KeyAction {
+    fn default() -> Self {
+        Self {
+            key_class: 0,
+            key_id: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyboardSnapshot {
     pub product_name: String,
@@ -199,6 +218,7 @@ pub struct KeyboardSnapshot {
     pub deadband: DeadBand,
     pub keys: Vec<KeyPerf>, // length = ROWS * COLS (75)
     pub socd: Vec<SocdPair>,
+    pub keymap: Vec<Vec<KeyAction>>, // [layer][row * COLS + col]
 }
 
 impl Default for KeyboardSnapshot {
@@ -212,6 +232,7 @@ impl Default for KeyboardSnapshot {
             deadband: DeadBand::default(),
             keys: vec![KeyPerf::default(); TOTAL_KEYS],
             socd: (0..SOCD_SLOTS as u8).map(SocdPair::empty).collect(),
+            keymap: vec![vec![KeyAction::default(); TOTAL_KEYS]; KEYMAP_LAYERS],
         }
     }
 }
@@ -530,6 +551,83 @@ impl Mad68Device {
         Ok(())
     }
 
+    pub fn get_keymap_all(&self, layers: usize) -> Result<Vec<Vec<KeyAction>>, String> {
+        let total_entries = layers * TOTAL_KEYS;
+        let total_bytes = total_entries * 2;
+        let mut flat = Vec::with_capacity(total_entries);
+        let mut offset = 0usize;
+
+        while offset < total_bytes {
+            let chunk_len = (total_bytes - offset).min(28);
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_KEYMAP_GET_BUF;
+            tx[1..3].copy_from_slice(&(offset as u16).to_be_bytes());
+            tx[3] = chunk_len as u8;
+            let rx = self.transfer(&tx)?;
+            for i in 0..(chunk_len / 2) {
+                flat.push(KeyAction {
+                    key_class: rx[4 + i * 2],
+                    key_id: rx[5 + i * 2],
+                });
+            }
+            offset += chunk_len;
+        }
+
+        let mut result = Vec::with_capacity(layers);
+        for l in 0..layers {
+            let start = l * TOTAL_KEYS;
+            let end = start + TOTAL_KEYS;
+            if end <= flat.len() {
+                result.push(flat[start..end].to_vec());
+            } else {
+                result.push(vec![KeyAction::default(); TOTAL_KEYS]);
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn set_keymap_all(&self, keymap: &[Vec<KeyAction>]) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(keymap.len() * TOTAL_KEYS * 2);
+        for layer in keymap {
+            for i in 0..TOTAL_KEYS {
+                let act = layer.get(i).copied().unwrap_or_default();
+                bytes.push(act.key_class);
+                bytes.push(act.key_id);
+            }
+        }
+
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            let chunk_len = (bytes.len() - offset).min(28);
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_KEYMAP_SET_BUF;
+            tx[1..3].copy_from_slice(&(offset as u16).to_be_bytes());
+            tx[3] = chunk_len as u8;
+            tx[4..4 + chunk_len].copy_from_slice(&bytes[offset..offset + chunk_len]);
+            self.transfer(&tx)?;
+            offset += chunk_len;
+        }
+        Ok(())
+    }
+
+    pub fn set_one_key_action(
+        &self,
+        layer: u8,
+        row: u8,
+        col: u8,
+        action: KeyAction,
+    ) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_KEYMAP_SET_ONE;
+        tx[1] = layer;
+        tx[2] = row;
+        tx[3] = col;
+        tx[4] = action.key_class;
+        tx[5] = action.key_id;
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
     pub fn get_socd_slot(&self, slot: u8) -> Result<SocdPair, String> {
         let mut tx = [0u8; 32];
         tx[0] = CMD_GET_KB_VALUE;
@@ -574,6 +672,10 @@ impl Mad68Device {
             socd.push(self.get_socd_slot(slot).unwrap_or_else(|_| SocdPair::empty(slot)));
         }
 
+        let keymap = self
+            .get_keymap_all(KEYMAP_LAYERS)
+            .unwrap_or_else(|_| vec![vec![KeyAction::default(); TOTAL_KEYS]; KEYMAP_LAYERS]);
+
         Ok(KeyboardSnapshot {
             product_name: self.product_name.clone(),
             product_id: self.product_id,
@@ -583,6 +685,7 @@ impl Mad68Device {
             deadband,
             keys,
             socd,
+            keymap,
         })
     }
 
@@ -598,6 +701,9 @@ impl Mad68Device {
         }
         if let Some(db) = data.deadband {
             let _ = self.set_deadband(db);
+        }
+        if !data.keymap.is_empty() {
+            let _ = self.set_keymap_all(&data.keymap);
         }
         if !data.apcs.is_empty() {
             self.set_tog_th_all_v2(&data.apcs)?;

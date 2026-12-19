@@ -1,6 +1,6 @@
 use crate::mad68::{
-    DeadBand, KeyPerf, KeyboardFeature, KeyboardSnapshot, LightInfo, SocdPair, COLS, ROWS,
-    SOCD_SLOTS, TOTAL_KEYS,
+    DeadBand, KeyAction, KeyPerf, KeyboardFeature, KeyboardSnapshot, LightInfo, SocdPair, COLS,
+    KEYMAP_LAYERS, ROWS, SOCD_SLOTS, TOTAL_KEYS,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ pub struct MadProfileData {
     pub apcs: Vec<f32>,
     pub keys_rt: Vec<KeyPerf>,
     pub socd_pairs: Vec<SocdPair>,
+    pub keymap: Vec<Vec<KeyAction>>,
 }
 
 #[derive(Debug, Clone)]
@@ -347,6 +348,27 @@ pub fn parse_mad_config_file(path: &Path) -> Result<MadProfileData, String> {
         }
     }
 
+    let mut keymap = Vec::new();
+    if let Some(layers) = data.get("keyboardAction").and_then(|v| v.as_array()) {
+        for layer_val in layers.iter().take(KEYMAP_LAYERS) {
+            let mut layer_keys = vec![KeyAction::default(); TOTAL_KEYS];
+            if let Some(rows) = layer_val.as_array() {
+                for (r_idx, row_val) in rows.iter().take(ROWS).enumerate() {
+                    if let Some(cols) = row_val.as_array() {
+                        for (c_idx, cell) in cols.iter().take(COLS).enumerate() {
+                            let key_class =
+                                cell.get("keyClass").and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                            let key_id =
+                                cell.get("keyId").and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                            layer_keys[r_idx * COLS + c_idx] = KeyAction { key_class, key_id };
+                        }
+                    }
+                }
+            }
+            keymap.push(layer_keys);
+        }
+    }
+
     Ok(MadProfileData {
         light_info,
         custom_lamplight,
@@ -355,6 +377,7 @@ pub fn parse_mad_config_file(path: &Path) -> Result<MadProfileData, String> {
         apcs,
         keys_rt,
         socd_pairs,
+        keymap,
     })
 }
 
@@ -433,6 +456,37 @@ pub fn update_mad_config_file(path: &Path, snap: &KeyboardSnapshot) -> Result<()
     }
     target["togThs"] = Value::Array(tog_rows);
     target["rtKeys"] = Value::Array(rt_rows);
+
+    // Update keyboardAction layers 0..snap.keymap.len() while preserving extra layers if present
+    if !snap.keymap.is_empty() {
+        let mut existing_layers = target
+            .get("keyboardAction")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        for (l_idx, layer_keys) in snap.keymap.iter().enumerate() {
+            let mut rows_json = Vec::with_capacity(ROWS);
+            for r in 0..ROWS {
+                let mut cols_json = Vec::with_capacity(COLS);
+                for c in 0..COLS {
+                    let act = layer_keys.get(r * COLS + c).copied().unwrap_or_default();
+                    cols_json.push(json!({
+                        "keyClass": act.key_class,
+                        "keyId": act.key_id
+                    }));
+                }
+                rows_json.push(Value::Array(cols_json));
+            }
+            let new_layer = Value::Array(rows_json);
+            if l_idx < existing_layers.len() {
+                existing_layers[l_idx] = new_layer;
+            } else {
+                existing_layers.push(new_layer);
+            }
+        }
+        target["keyboardAction"] = Value::Array(existing_layers);
+    }
 
     // Update advancedAction.rsActions slots 0..SOCD_SLOTS
     if target.get("advancedAction").is_none() || !target["advancedAction"].is_object() {

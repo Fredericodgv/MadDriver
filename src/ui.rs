@@ -1,5 +1,8 @@
 use crate::hotkeys::{HotkeyAction, HotkeyController};
-use crate::mad68::{KeyboardSnapshot, Mad68Device, SocdPair, COLS, SOCD_SLOTS, TOTAL_KEYS};
+use crate::mad68::{
+    KeyAction, KeyboardSnapshot, Mad68Device, SocdPair, COLS, KEYMAP_LAYERS, SOCD_SLOTS,
+    TOTAL_KEYS,
+};
 use crate::profiles::ProfileStore;
 use crate::tray;
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
@@ -17,9 +20,125 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Performance,
+    Keymap,
     Socd,
     Lighting,
     Settings,
+}
+
+const KEY_CHOICES: &[(&str, KeyAction)] = &[
+    // Especiais / mais usados
+    ("ESC", KeyAction { key_class: 0, key_id: 41 }),
+    ("` ~", KeyAction { key_class: 0, key_id: 53 }),
+    ("OFF", KeyAction { key_class: 0, key_id: 0 }),
+    ("TRNS", KeyAction { key_class: 0, key_id: 1 }),
+    // Números & símbolos
+    ("1", KeyAction { key_class: 0, key_id: 30 }),
+    ("2", KeyAction { key_class: 0, key_id: 31 }),
+    ("3", KeyAction { key_class: 0, key_id: 32 }),
+    ("4", KeyAction { key_class: 0, key_id: 33 }),
+    ("5", KeyAction { key_class: 0, key_id: 34 }),
+    ("6", KeyAction { key_class: 0, key_id: 35 }),
+    ("7", KeyAction { key_class: 0, key_id: 36 }),
+    ("8", KeyAction { key_class: 0, key_id: 37 }),
+    ("9", KeyAction { key_class: 0, key_id: 38 }),
+    ("0", KeyAction { key_class: 0, key_id: 39 }),
+    ("-", KeyAction { key_class: 0, key_id: 45 }),
+    ("=", KeyAction { key_class: 0, key_id: 46 }),
+    ("BKSP", KeyAction { key_class: 0, key_id: 42 }),
+    // Letras
+    ("Q", KeyAction { key_class: 0, key_id: 20 }),
+    ("W", KeyAction { key_class: 0, key_id: 26 }),
+    ("E", KeyAction { key_class: 0, key_id: 8 }),
+    ("R", KeyAction { key_class: 0, key_id: 21 }),
+    ("T", KeyAction { key_class: 0, key_id: 23 }),
+    ("Y", KeyAction { key_class: 0, key_id: 28 }),
+    ("U", KeyAction { key_class: 0, key_id: 24 }),
+    ("I", KeyAction { key_class: 0, key_id: 12 }),
+    ("O", KeyAction { key_class: 0, key_id: 18 }),
+    ("P", KeyAction { key_class: 0, key_id: 19 }),
+    ("[", KeyAction { key_class: 0, key_id: 47 }),
+    ("]", KeyAction { key_class: 0, key_id: 48 }),
+    ("\\", KeyAction { key_class: 0, key_id: 49 }),
+    ("A", KeyAction { key_class: 0, key_id: 4 }),
+    ("S", KeyAction { key_class: 0, key_id: 22 }),
+    ("D", KeyAction { key_class: 0, key_id: 7 }),
+    ("F", KeyAction { key_class: 0, key_id: 9 }),
+    ("G", KeyAction { key_class: 0, key_id: 10 }),
+    ("H", KeyAction { key_class: 0, key_id: 11 }),
+    ("J", KeyAction { key_class: 0, key_id: 13 }),
+    ("K", KeyAction { key_class: 0, key_id: 14 }),
+    ("L", KeyAction { key_class: 0, key_id: 15 }),
+    (";", KeyAction { key_class: 0, key_id: 51 }),
+    ("'", KeyAction { key_class: 0, key_id: 52 }),
+    ("Z", KeyAction { key_class: 0, key_id: 29 }),
+    ("X", KeyAction { key_class: 0, key_id: 27 }),
+    ("C", KeyAction { key_class: 0, key_id: 6 }),
+    ("V", KeyAction { key_class: 0, key_id: 25 }),
+    ("B", KeyAction { key_class: 0, key_id: 5 }),
+    ("N", KeyAction { key_class: 0, key_id: 17 }),
+    ("M", KeyAction { key_class: 0, key_id: 16 }),
+    (",", KeyAction { key_class: 0, key_id: 54 }),
+    (".", KeyAction { key_class: 0, key_id: 55 }),
+    ("/", KeyAction { key_class: 0, key_id: 56 }),
+    // Principais & Navegação
+    ("TAB", KeyAction { key_class: 0, key_id: 43 }),
+    ("CAPS", KeyAction { key_class: 0, key_id: 57 }),
+    ("ENTER", KeyAction { key_class: 0, key_id: 40 }),
+    ("SPACE", KeyAction { key_class: 0, key_id: 44 }),
+    ("INS", KeyAction { key_class: 0, key_id: 73 }),
+    ("HOME", KeyAction { key_class: 0, key_id: 74 }),
+    ("PGUP", KeyAction { key_class: 0, key_id: 75 }),
+    ("DEL", KeyAction { key_class: 0, key_id: 76 }),
+    ("END", KeyAction { key_class: 0, key_id: 77 }),
+    ("PGDN", KeyAction { key_class: 0, key_id: 78 }),
+    ("UP", KeyAction { key_class: 0, key_id: 82 }),
+    ("DN", KeyAction { key_class: 0, key_id: 81 }),
+    ("LT", KeyAction { key_class: 0, key_id: 80 }),
+    ("RT", KeyAction { key_class: 0, key_id: 79 }),
+    ("PRTSC", KeyAction { key_class: 0, key_id: 70 }),
+    // Função F1..F12
+    ("F1", KeyAction { key_class: 0, key_id: 58 }),
+    ("F2", KeyAction { key_class: 0, key_id: 59 }),
+    ("F3", KeyAction { key_class: 0, key_id: 60 }),
+    ("F4", KeyAction { key_class: 0, key_id: 61 }),
+    ("F5", KeyAction { key_class: 0, key_id: 62 }),
+    ("F6", KeyAction { key_class: 0, key_id: 63 }),
+    ("F7", KeyAction { key_class: 0, key_id: 64 }),
+    ("F8", KeyAction { key_class: 0, key_id: 65 }),
+    ("F9", KeyAction { key_class: 0, key_id: 66 }),
+    ("F10", KeyAction { key_class: 0, key_id: 67 }),
+    ("F11", KeyAction { key_class: 0, key_id: 68 }),
+    ("F12", KeyAction { key_class: 0, key_id: 69 }),
+    // Modificadores
+    ("LCTRL", KeyAction { key_class: 0, key_id: 224 }),
+    ("LSHFT", KeyAction { key_class: 0, key_id: 225 }),
+    ("LALT", KeyAction { key_class: 0, key_id: 226 }),
+    ("LWIN", KeyAction { key_class: 0, key_id: 227 }),
+    ("RCTRL", KeyAction { key_class: 0, key_id: 228 }),
+    ("RSHFT", KeyAction { key_class: 0, key_id: 229 }),
+    ("RALT", KeyAction { key_class: 0, key_id: 230 }),
+    ("RWIN", KeyAction { key_class: 0, key_id: 231 }),
+    // FN Layer Switch (MAD68)
+    ("FN", KeyAction { key_class: 82, key_id: 1 }),
+];
+
+fn key_action_label(action: KeyAction) -> String {
+    if action.key_class == 0 {
+        for &(label, a) in KEY_CHOICES {
+            if a == action {
+                return label.to_string();
+            }
+        }
+        return format!("K{}", action.key_id);
+    }
+    if action.key_class == 82 {
+        return "FN".to_string();
+    }
+    if action.key_class == 120 {
+        return format!("RGB{}", action.key_id);
+    }
+    format!("{}:{}", action.key_class, action.key_id)
 }
 
 const SOCD_MODES: &[(u8, &str)] = &[
@@ -175,6 +294,8 @@ pub struct Mad68App {
     socd_mode: u8,
     socd_apc_mm: f32,
     socd_rt_sw: bool,
+    keymap_layer: usize,
+    keymap_selected: (usize, usize),
     confirm_delete_profile: Option<String>,
     profiles: Arc<Mutex<ProfileStore>>,
     tray: Option<TrayIcon>,
@@ -201,8 +322,7 @@ impl Mad68App {
         let cur = profiles_store.current.clone();
 
         let tray_icon = tray::create_tray(&list, cur.as_deref());
-        let mut hotkeys = HotkeyController::new();
-        hotkeys.register_for_count(list.len());
+        let hotkeys = HotkeyController::new(list.len());
         let hk_actions_bg = hotkeys.actions_handle();
 
         let (tx, rx) = mpsc::channel();
@@ -338,6 +458,8 @@ impl Mad68App {
             socd_mode: 2,      // Last Input Priority (Snap Tap)
             socd_apc_mm: 0.10,
             socd_rt_sw: true,
+            keymap_layer: 0,
+            keymap_selected: (0, 0), // ESC by default
             confirm_delete_profile: None,
             profiles,
             tray: tray_icon,
@@ -405,6 +527,9 @@ impl Mad68App {
         }
         if data.socd_pairs.len() == SOCD_SLOTS {
             self.snapshot.socd = data.socd_pairs.clone();
+        }
+        if !data.keymap.is_empty() {
+            self.snapshot.keymap = data.keymap.clone();
         }
 
         self.busy = true;
@@ -489,6 +614,9 @@ impl Mad68App {
                     }
                     if data.socd_pairs.len() == SOCD_SLOTS {
                         self.snapshot.socd = data.socd_pairs;
+                    }
+                    if !data.keymap.is_empty() {
+                        self.snapshot.keymap = data.keymap;
                     }
                     self.status_text = status;
                     self.status_is_error = is_err;
@@ -1283,6 +1411,228 @@ impl Mad68App {
         }
     }
 
+    fn apply_keymap_and_save(&mut self, layer: usize, row: usize, col: usize, action: KeyAction) {
+        while self.snapshot.keymap.len() < KEYMAP_LAYERS {
+            self.snapshot.keymap.push(vec![KeyAction::default(); TOTAL_KEYS]);
+        }
+        let idx = row * COLS + col;
+        if let Some(l) = self.snapshot.keymap.get_mut(layer) {
+            if let Some(cell) = l.get_mut(idx) {
+                *cell = action;
+            }
+        }
+
+        let saved_name = self.save_current_profile_silently();
+        let label = key_action_label(action);
+        let phys = key_label_for(row as u8, col as u8);
+        let layer_name = if layer == 0 { "Base" } else { "FN" };
+
+        self.busy = true;
+        self.busy_atomic.store(true, Ordering::SeqCst);
+        self.busy_label = format!("Mapeando {phys} -> {label} ({layer_name})...");
+        self.status_text = self.busy_label.clone();
+        self.status_is_error = false;
+        let tx = self.tx.clone();
+        let busy_flag = Arc::clone(&self.busy_atomic);
+
+        thread::spawn(move || {
+            let res = Mad68Device::connect()
+                .and_then(|dev| dev.set_one_key_action(layer as u8, row as u8, col as u8, action));
+            busy_flag.store(false, Ordering::SeqCst);
+            match res {
+                Ok(()) => {
+                    let msg = match saved_name {
+                        Some(n) => format!(
+                            "Tecla {phys} -> {label} ({layer_name}) gravada e salva em '{n}'!"
+                        ),
+                        None => format!("Tecla {phys} -> {label} ({layer_name}) gravada no teclado!"),
+                    };
+                    let _ = tx.send(WorkerMsg::StatusUpdate(msg, false));
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                }
+            }
+        });
+    }
+
+    fn render_keymap_tab(&mut self, ui: &mut egui::Ui) {
+        let active_profile = self
+            .profiles
+            .lock()
+            .unwrap()
+            .current
+            .clone()
+            .unwrap_or_else(|| "Nenhum".to_string());
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Mapeamento de Teclas — Perfil: {active_profile}"))
+                    .size(15.0)
+                    .strong(),
+            );
+            ui.add_space(16.0);
+            ui.selectable_value(&mut self.keymap_layer, 0, "Camada Base (Normal)");
+            ui.selectable_value(&mut self.keymap_layer, 1, "Camada FN (Segurando FN)");
+        });
+
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Clique em uma tecla do teclado abaixo e escolha a função desejada. Exemplo: no perfil Typing, coloque ESC -> ` ~ na Camada Base e ESC -> ESC na Camada FN.",
+            )
+            .size(11.5)
+            .color(Color32::from_rgb(148, 163, 184)),
+        );
+        ui.add_space(8.0);
+
+        let unit = 44.0;
+        let gap = 4.0;
+        let cur_layer = self.keymap_layer;
+
+        egui::Frame::new()
+            .fill(Color32::from_rgb(18, 22, 30))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(40, 48, 64)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                for row in MAD68_LAYOUT {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                        for cap in *row {
+                            let idx = cap.row * COLS + cap.col;
+                            let act = self
+                                .snapshot
+                                .keymap
+                                .get(cur_layer)
+                                .and_then(|l| l.get(idx))
+                                .copied()
+                                .unwrap_or_default();
+                            let mapped_label = key_action_label(act);
+                            let selected = self.keymap_selected == (cap.row, cap.col);
+                            let is_custom = cur_layer == 0
+                                && !mapped_label.eq_ignore_ascii_case(cap.label)
+                                && !(cap.label == "LSHIFT" && mapped_label == "LSHFT")
+                                && !(cap.label == "RSHIFT" && mapped_label == "RSHFT")
+                                && !(cap.label == "CTRL" && mapped_label == "LCTRL")
+                                && !(cap.label == "ALT" && (mapped_label == "LALT" || mapped_label == "RALT"))
+                                && !(cap.label == "WIN" && mapped_label == "LWIN");
+
+                            let fill = if selected {
+                                Color32::from_rgb(37, 99, 235)
+                            } else if is_custom {
+                                Color32::from_rgb(161, 98, 7)
+                            } else {
+                                Color32::from_rgb(30, 36, 48)
+                            };
+                            let stroke = if selected {
+                                Stroke::new(1.5, Color32::from_rgb(147, 197, 253))
+                            } else if is_custom {
+                                Stroke::new(1.2, Color32::from_rgb(251, 191, 36))
+                            } else {
+                                Stroke::new(1.0, Color32::from_rgb(55, 65, 81))
+                            };
+
+                            let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(w, 46.0), egui::Sense::click());
+                            ui.painter().rect(
+                                rect,
+                                CornerRadius::same(6),
+                                fill,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.top() + 12.0),
+                                egui::Align2::CENTER_CENTER,
+                                cap.label,
+                                egui::FontId::proportional(9.5),
+                                Color32::from_rgb(148, 163, 184),
+                            );
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.bottom() - 14.0),
+                                egui::Align2::CENTER_CENTER,
+                                mapped_label,
+                                egui::FontId::proportional(11.0),
+                                Color32::WHITE,
+                            );
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                self.keymap_selected = (cap.row, cap.col);
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
+
+        ui.add_space(10.0);
+
+        // Key picker panel for the selected physical key
+        let (sel_r, sel_c) = self.keymap_selected;
+        let phys_label = key_label_for(sel_r as u8, sel_c as u8);
+        let cur_act = self
+            .snapshot
+            .keymap
+            .get(cur_layer)
+            .and_then(|l| l.get(sel_r * COLS + sel_c))
+            .copied()
+            .unwrap_or_default();
+        let cur_mapped = key_action_label(cur_act);
+        let layer_name = if cur_layer == 0 { "Base" } else { "FN" };
+
+        let mut assign_req: Option<KeyAction> = None;
+
+        egui::Frame::new()
+            .fill(Color32::from_rgb(22, 27, 36))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(45, 52, 68)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Tecla física [{phys_label}] na Camada {layer_name}  ->  Atual: [{cur_mapped}]"
+                        ))
+                        .size(13.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                    );
+                });
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("keymap_choices_scroll")
+                    .max_height(170.0)
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                            for &(label, action) in KEY_CHOICES {
+                                let is_cur = cur_act == action;
+                                let btn = egui::Button::new(
+                                    RichText::new(label).size(11.5).color(Color32::WHITE),
+                                )
+                                .fill(if is_cur {
+                                    Color32::from_rgb(22, 163, 74)
+                                } else {
+                                    Color32::from_rgb(35, 42, 56)
+                                })
+                                .min_size(Vec2::new(46.0, 26.0));
+                                if ui.add_enabled(!self.busy, btn).clicked() {
+                                    assign_req = Some(action);
+                                }
+                            }
+                        });
+                    });
+            });
+
+        if let Some(action) = assign_req {
+            self.apply_keymap_and_save(cur_layer, sel_r, sel_c, action);
+        }
+    }
+
     fn render_lighting_tab(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
             .fill(Color32::from_rgb(22, 27, 36))
@@ -1476,6 +1826,7 @@ impl eframe::App for Mad68App {
                     ui.add_space(16.0);
 
                     ui.selectable_value(&mut self.tab, Tab::Performance, "Performance");
+                    ui.selectable_value(&mut self.tab, Tab::Keymap, "Teclas");
                     ui.selectable_value(&mut self.tab, Tab::Socd, "SOCD");
                     ui.selectable_value(&mut self.tab, Tab::Lighting, "Iluminação");
                     ui.selectable_value(&mut self.tab, Tab::Settings, "Configurações");
@@ -1536,6 +1887,7 @@ impl eframe::App for Mad68App {
             .show(ctx, |ui| {
                 match self.tab {
                     Tab::Performance => self.render_performance_tab(ui),
+                    Tab::Keymap => self.render_keymap_tab(ui),
                     Tab::Socd => self.render_socd_tab(ui),
                     Tab::Lighting => self.render_lighting_tab(ui),
                     Tab::Settings => self.render_settings_tab(ui),
