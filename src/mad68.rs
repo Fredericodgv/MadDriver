@@ -26,6 +26,9 @@ const SUB_BUFFER_TOG_TH: u8 = 0x0D;
 const SUB_BUFFER_RT: u8 = 0x0E;
 const SUB_FEATURE: u8 = 0x11;
 const SUB_SAVE_LAMPLIGHT: u8 = 0x12;
+const SUB_CAL_START: u8 = 0x18;
+const SUB_CAL_FINISH: u8 = 0x19;
+const SUB_CAL_ADC_TRIP_COMP: u8 = 0x1C;
 const SUB_RS_SOCD: u8 = 0x20;
 const SUB_LIGHT_INFO: u8 = 0x41;
 const SUB_SET_CUSTOM_LAMPLIGHT: u8 = 0x42;
@@ -190,6 +193,13 @@ impl SocdPair {
         }
         raw
     }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CalibrationKeyStatus {
+    pub adc: u16,
+    pub trip_mm: f32,
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -626,6 +636,55 @@ impl Mad68Device {
         tx[5] = action.key_id;
         self.transfer(&tx)?;
         Ok(())
+    }
+
+    pub fn start_calibration(&self) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_SET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_CAL_START;
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
+    pub fn finish_calibration(&self) -> Result<(), String> {
+        let mut tx = [0u8; 32];
+        tx[0] = CMD_SET_KB_VALUE;
+        tx[1] = SUB_CUSTOM_ID;
+        tx[2] = SUB_CAL_FINISH;
+        self.transfer(&tx)?;
+        Ok(())
+    }
+
+    pub fn get_calibration_status_v2(&self) -> Result<Vec<CalibrationKeyStatus>, String> {
+        let chunks = (TOTAL_KEYS + 3) / 4;
+        let mut result = Vec::with_capacity(chunks * 4);
+
+        for i in 0..chunks {
+            let offset = (i * 4) as u16;
+            let mut tx = [0u8; 32];
+            tx[0] = CMD_GET_KB_VALUE;
+            tx[1] = SUB_CUSTOM_ID;
+            tx[2] = SUB_CAL_ADC_TRIP_COMP;
+            tx[5..7].copy_from_slice(&offset.to_be_bytes());
+            tx[7] = 4;
+            let rx = self.transfer(&tx)?;
+            for k in 0..4 {
+                let base = 8 + k * 5;
+                let adc = u16::from_be_bytes([rx[base], rx[base + 1]]);
+                let trip_mm =
+                    (u16::from_be_bytes([rx[base + 2], rx[base + 3]]) as f32 * 0.01).clamp(0.0, 5.0);
+                let complete = rx[base + 4] != 0;
+                result.push(CalibrationKeyStatus {
+                    adc,
+                    trip_mm,
+                    complete,
+                });
+            }
+        }
+
+        result.truncate(TOTAL_KEYS);
+        Ok(result)
     }
 
     pub fn get_socd_slot(&self, slot: u8) -> Result<SocdPair, String> {

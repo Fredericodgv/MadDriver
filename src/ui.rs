@@ -1,7 +1,7 @@
 use crate::hotkeys::{HotkeyAction, HotkeyController};
 use crate::mad68::{
-    KeyAction, KeyboardSnapshot, Mad68Device, SocdPair, COLS, KEYMAP_LAYERS, SOCD_SLOTS,
-    TOTAL_KEYS,
+    CalibrationKeyStatus, KeyAction, KeyboardSnapshot, Mad68Device, SocdPair, COLS, KEYMAP_LAYERS,
+    SOCD_SLOTS, TOTAL_KEYS,
 };
 use crate::profiles::ProfileStore;
 use crate::tray;
@@ -22,6 +22,7 @@ enum Tab {
     Performance,
     Keymap,
     Socd,
+    Calibration,
     Lighting,
     Settings,
 }
@@ -171,6 +172,7 @@ fn socd_mode_name(mode: u8) -> &'static str {
 enum WorkerMsg {
     SnapshotLoaded(Result<KeyboardSnapshot, String>),
     ProfileAppliedInBg(String, crate::profiles::MadProfileData, String, bool),
+    CalibrationTick(Vec<CalibrationKeyStatus>),
     StatusUpdate(String, bool),
 }
 
@@ -296,6 +298,9 @@ pub struct Mad68App {
     socd_rt_sw: bool,
     keymap_layer: usize,
     keymap_selected: (usize, usize),
+    calibrating: bool,
+    cal_stop: Arc<AtomicBool>,
+    cal_status: Vec<CalibrationKeyStatus>,
     confirm_delete_profile: Option<String>,
     profiles: Arc<Mutex<ProfileStore>>,
     tray: Option<TrayIcon>,
@@ -460,6 +465,9 @@ impl Mad68App {
             socd_rt_sw: true,
             keymap_layer: 0,
             keymap_selected: (0, 0), // ESC by default
+            calibrating: false,
+            cal_stop: Arc::new(AtomicBool::new(true)),
+            cal_status: vec![CalibrationKeyStatus::default(); TOTAL_KEYS],
             confirm_delete_profile: None,
             profiles,
             tray: tray_icon,
@@ -575,11 +583,20 @@ impl Mad68App {
 
         // Drain worker messages
         while let Ok(msg) = self.rx.try_recv() {
-            self.busy = false;
-            self.busy_atomic.store(false, Ordering::SeqCst);
-            self.busy_label.clear();
             match msg {
-                WorkerMsg::SnapshotLoaded(Ok(snap)) => {
+                WorkerMsg::CalibrationTick(list) => {
+                    if list.len() == TOTAL_KEYS {
+                        self.cal_status = list;
+                    }
+                    continue;
+                }
+                other => {
+                    self.busy = false;
+                    self.busy_atomic.store(false, Ordering::SeqCst);
+                    self.busy_label.clear();
+                    match other {
+                        WorkerMsg::CalibrationTick(_) => unreachable!(),
+                        WorkerMsg::SnapshotLoaded(Ok(snap)) => {
                     self.connected = true;
                     self.status_text = format!(
                         "{} conectado (FW {})",
@@ -632,6 +649,8 @@ impl Mad68App {
                         self.connected = true;
                     }
                     self.refresh_tray();
+                }
+                    }
                 }
             }
         }
@@ -1633,6 +1652,230 @@ impl Mad68App {
         }
     }
 
+    fn start_calibration_mode(&mut self, ctx: &egui::Context) {
+        if self.calibrating || self.busy {
+            return;
+        }
+        self.cal_status = vec![CalibrationKeyStatus::default(); TOTAL_KEYS];
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        self.cal_stop = Arc::clone(&stop_flag);
+        self.calibrating = true;
+        self.status_text =
+            "Modo de calibração ativo — pressione cada tecla completamente até o fundo."
+                .to_string();
+        self.status_is_error = false;
+
+        let tx = self.tx.clone();
+        let ctx_clone = ctx.clone();
+        let quit_flag = Arc::clone(&self.should_quit);
+
+        thread::spawn(move || {
+            let dev = match Mad68Device::connect() {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                    return;
+                }
+            };
+            if let Err(e) = dev.start_calibration() {
+                let _ = tx.send(WorkerMsg::StatusUpdate(e, true));
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(120));
+
+            while !stop_flag.load(Ordering::Relaxed) && !quit_flag.load(Ordering::Relaxed) {
+                if let Ok(list) = dev.get_calibration_status_v2() {
+                    let _ = tx.send(WorkerMsg::CalibrationTick(list));
+                    ctx_clone.request_repaint();
+                }
+                thread::sleep(std::time::Duration::from_millis(60));
+            }
+
+            let _ = dev.finish_calibration();
+        });
+    }
+
+    fn finish_calibration_mode(&mut self) {
+        if !self.calibrating {
+            return;
+        }
+        self.cal_stop.store(true, Ordering::SeqCst);
+        self.calibrating = false;
+        self.status_text = "Calibração finalizada e salva no MAD68!".to_string();
+        self.status_is_error = false;
+    }
+
+    fn render_calibration_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let total_layout: usize = MAD68_LAYOUT.iter().map(|r| r.len()).sum();
+        let done_count: usize = MAD68_LAYOUT
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter(|cap| {
+                self.cal_status
+                    .get(cap.row * COLS + cap.col)
+                    .map(|s| s.complete)
+                    .unwrap_or(false)
+            })
+            .count();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Calibração dos Switches Magnéticos")
+                    .size(15.0)
+                    .strong(),
+            );
+            ui.add_space(16.0);
+            if !self.calibrating {
+                if ui
+                    .add_enabled(
+                        !self.busy,
+                        egui::Button::new(
+                            RichText::new("Iniciar Calibração")
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(37, 99, 235))
+                        .min_size(Vec2::new(150.0, 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.start_calibration_mode(ctx);
+                }
+            } else if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Finalizar & Salvar")
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgb(22, 163, 74))
+                    .min_size(Vec2::new(150.0, 28.0)),
+                )
+                .clicked()
+            {
+                self.finish_calibration_mode();
+            }
+
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(format!("{done_count} / {total_layout} calibradas"))
+                    .size(12.5)
+                    .color(if done_count == total_layout {
+                        Color32::from_rgb(74, 222, 128)
+                    } else {
+                        Color32::from_rgb(148, 163, 184)
+                    }),
+            );
+        });
+
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "1) Clique em Iniciar Calibração.  2) Pressione cada tecla até o final devagar (elas ficarão verdes ao concluir).  3) Clique em Finalizar & Salvar.",
+            )
+            .size(11.5)
+            .color(Color32::from_rgb(148, 163, 184)),
+        );
+        ui.add_space(8.0);
+
+        let unit = 44.0;
+        let gap = 4.0;
+        egui::Frame::new()
+            .fill(Color32::from_rgb(18, 22, 30))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(40, 48, 64)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                for row in MAD68_LAYOUT {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                        for cap in *row {
+                            let idx = cap.row * COLS + cap.col;
+                            let st = self.cal_status.get(idx).copied().unwrap_or_default();
+                            let w = cap.width_u * unit + (cap.width_u - 1.0) * gap;
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(w, 48.0), egui::Sense::hover());
+
+                            let (fill, stroke_col) = if st.complete {
+                                (
+                                    Color32::from_rgb(22, 101, 52),
+                                    Color32::from_rgb(74, 222, 128),
+                                )
+                            } else if st.trip_mm > 0.05 {
+                                (
+                                    Color32::from_rgb(29, 78, 216),
+                                    Color32::from_rgb(96, 165, 250),
+                                )
+                            } else {
+                                (
+                                    Color32::from_rgb(30, 36, 48),
+                                    Color32::from_rgb(55, 65, 81),
+                                )
+                            };
+
+                            ui.painter().rect(
+                                rect,
+                                CornerRadius::same(6),
+                                fill,
+                                Stroke::new(1.2, stroke_col),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.top() + 14.0),
+                                egui::Align2::CENTER_CENTER,
+                                cap.label,
+                                egui::FontId::proportional(10.5),
+                                Color32::WHITE,
+                            );
+
+                            let sub_txt = if self.calibrating || st.complete || st.trip_mm > 0.05 {
+                                if st.complete {
+                                    "OK".to_string()
+                                } else {
+                                    format!("{:.2}", st.trip_mm)
+                                }
+                            } else {
+                                "-".to_string()
+                            };
+                            ui.painter().text(
+                                egui::pos2(rect.center().x, rect.bottom() - 13.0),
+                                egui::Align2::CENTER_CENTER,
+                                sub_txt,
+                                egui::FontId::proportional(9.5),
+                                if st.complete {
+                                    Color32::from_rgb(134, 239, 172)
+                                } else {
+                                    Color32::from_rgb(148, 163, 184)
+                                },
+                            );
+
+                            resp.on_hover_text(format!(
+                                "{} — ADC: {} | Curso: {:.2} mm | {}",
+                                cap.label,
+                                st.adc,
+                                st.trip_mm,
+                                if st.complete { "Calibrada" } else { "Pendente" }
+                            ));
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
+
+        ui.add_space(10.0);
+        let progress = if total_layout > 0 {
+            done_count as f32 / total_layout as f32
+        } else {
+            0.0
+        };
+        ui.add(
+            egui::ProgressBar::new(progress)
+                .text(format!("Progresso: {:.0}%", progress * 100.0))
+                .fill(Color32::from_rgb(22, 163, 74)),
+        );
+    }
+
     fn render_lighting_tab(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
             .fill(Color32::from_rgb(22, 27, 36))
@@ -1828,6 +2071,7 @@ impl eframe::App for Mad68App {
                     ui.selectable_value(&mut self.tab, Tab::Performance, "Performance");
                     ui.selectable_value(&mut self.tab, Tab::Keymap, "Teclas");
                     ui.selectable_value(&mut self.tab, Tab::Socd, "SOCD");
+                    ui.selectable_value(&mut self.tab, Tab::Calibration, "Calibrar");
                     ui.selectable_value(&mut self.tab, Tab::Lighting, "Iluminação");
                     ui.selectable_value(&mut self.tab, Tab::Settings, "Configurações");
 
@@ -1889,6 +2133,7 @@ impl eframe::App for Mad68App {
                     Tab::Performance => self.render_performance_tab(ui),
                     Tab::Keymap => self.render_keymap_tab(ui),
                     Tab::Socd => self.render_socd_tab(ui),
+                    Tab::Calibration => self.render_calibration_tab(ui, ctx),
                     Tab::Lighting => self.render_lighting_tab(ui),
                     Tab::Settings => self.render_settings_tab(ui),
                 }
